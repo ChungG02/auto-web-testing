@@ -1,0 +1,317 @@
+{
+  "before": {
+    "results": [
+      {
+        "url": "https://fixture.example/",
+        "device": "mobile",
+        "checks": [
+          {
+            "id": "SEO-001",
+            "category": "SEO",
+            "title": "Thiếu tiêu đề trang",
+            "severity": "Medium",
+            "fix": "Bổ sung thẻ <title> riêng, mô tả đúng nội dung của trang.",
+            "status": "FAIL",
+            "actual": "Không có title",
+            "expected": "Có title không rỗng",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "SEO-002",
+            "category": "SEO",
+            "title": "Thiếu meta description",
+            "severity": "Medium",
+            "fix": "Bổ sung meta description trong layout hoặc trường SEO của CMS.",
+            "status": "FAIL",
+            "actual": "Không có meta description",
+            "expected": "Có mô tả không rỗng",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "SEO-003",
+            "category": "SEO",
+            "title": "Thiếu tiêu đề H1",
+            "severity": "Medium",
+            "fix": "Bổ sung tiêu đề chính H1 phù hợp nội dung; không chỉ dùng CSS để giả lập tiêu đề.",
+            "status": "FAIL",
+            "actual": "0 H1",
+            "expected": "Có ít nhất 1 H1",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "I18N-001",
+            "category": "Đa ngôn ngữ",
+            "title": "Thiếu thuộc tính ngôn ngữ HTML",
+            "severity": "Medium",
+            "fix": "Đặt lang của thẻ html theo locale đang hiển thị.",
+            "status": "FAIL",
+            "actual": "Không có lang",
+            "expected": "Có lang trên html",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "UI-001",
+            "category": "Giao diện",
+            "title": "Hình ảnh trong viewport không tải được",
+            "severity": "High",
+            "fix": "Kiểm tra src, đường dẫn media, quyền truy cập và trạng thái HTTP của ảnh.",
+            "status": "PASS",
+            "actual": "Không phát hiện ảnh lỗi trong viewport",
+            "expected": "Ảnh trong viewport tải thành công",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "RES-001",
+            "category": "Responsive",
+            "title": "Trang tràn chiều ngang",
+            "severity": "High",
+            "fix": "Kiểm tra phần tử vượt viewport, min-width, bảng và flex/grid. Bọc bảng trong vùng overflow-x-auto khi phù hợp.",
+            "status": "FAIL",
+            "actual": "Vượt 260 px | #wide",
+            "expected": "Không tràn chiều ngang trang quá 2 px",
+            "selector": "#wide",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "A11Y-001",
+            "category": "Accessibility",
+            "title": "Ảnh hiển thị thiếu thuộc tính alt",
+            "severity": "Medium",
+            "fix": "Thêm alt mô tả ảnh có ý nghĩa; ảnh trang trí dùng alt=\"\".",
+            "status": "PASS",
+            "actual": "Không phát hiện ảnh thiếu alt trong viewport",
+            "expected": "Ảnh có thuộc tính alt",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "ERR-001",
+            "category": "Độ ổn định",
+            "title": "JavaScript phát sinh lỗi chưa xử lý",
+            "severity": "Medium",
+            "fix": "Kiểm tra stack/message, dữ liệu đầu vào và xử lý exception. Xác định mức ảnh hưởng đến tính năng.",
+            "status": "PASS",
+            "actual": "Không ghi nhận pageerror trong cửa sổ quan sát",
+            "expected": "Không phát sinh pageerror",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "ERR-002",
+            "category": "Độ ổn định",
+            "title": "Tài nguyên trả về HTTP 4xx/5xx",
+            "severity": "Medium",
+            "fix": "Kiểm tra URL tài nguyên, cấu hình CDN/API và response HTTP. Đối chiếu xem lỗi có ảnh hưởng người dùng.",
+            "status": "PASS",
+            "actual": "Không ghi nhận HTTP 4xx/5xx từ tài nguyên được phép",
+            "expected": "Tài nguyên được phép tải thành công",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "PERF-001",
+            "category": "Hiệu năng",
+            "title": "DOMContentLoaded vượt ngưỡng tham khảo",
+            "severity": "Medium",
+            "fix": "Đối chiếu nhiều lần đo; kiểm tra tài nguyên chặn render, script và thời gian phản hồi. Đây không phải điểm Lighthouse.",
+            "status": "PASS",
+            "actual": "72 ms",
+            "expected": "DOMContentLoaded ≤ 3000 ms (ngưỡng nội bộ)",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          }
+        ]
+      }
+    ],
+    "summary": {
+      "counts": {
+        "PASS": 5,
+        "FAIL": 5,
+        "REVIEW": 0,
+        "SKIP": 0
+      },
+      "score": 50,
+      "issues": 5,
+      "categories": {
+        "SEO": 3,
+        "Đa ngôn ngữ": 1,
+        "Responsive": 1
+      },
+      "severity": {
+        "Critical": 0,
+        "High": 1,
+        "Medium": 4,
+        "Low": 0
+      },
+      "pages": 1,
+      "visits": 1
+    }
+  },
+  "after": {
+    "results": [
+      {
+        "url": "https://fixture.example/",
+        "device": "mobile",
+        "checks": [
+          {
+            "id": "SEO-001",
+            "category": "SEO",
+            "title": "Thiếu tiêu đề trang",
+            "severity": "Medium",
+            "fix": "Bổ sung thẻ <title> riêng, mô tả đúng nội dung của trang.",
+            "status": "PASS",
+            "actual": "Fixed",
+            "expected": "Có title không rỗng",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "SEO-002",
+            "category": "SEO",
+            "title": "Thiếu meta description",
+            "severity": "Medium",
+            "fix": "Bổ sung meta description trong layout hoặc trường SEO của CMS.",
+            "status": "PASS",
+            "actual": "Fixed",
+            "expected": "Có mô tả không rỗng",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "SEO-003",
+            "category": "SEO",
+            "title": "Thiếu tiêu đề H1",
+            "severity": "Medium",
+            "fix": "Bổ sung tiêu đề chính H1 phù hợp nội dung; không chỉ dùng CSS để giả lập tiêu đề.",
+            "status": "PASS",
+            "actual": "1 H1",
+            "expected": "Có ít nhất 1 H1",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "I18N-001",
+            "category": "Đa ngôn ngữ",
+            "title": "Thiếu thuộc tính ngôn ngữ HTML",
+            "severity": "Medium",
+            "fix": "Đặt lang của thẻ html theo locale đang hiển thị.",
+            "status": "PASS",
+            "actual": "vi",
+            "expected": "Có lang trên html",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "UI-001",
+            "category": "Giao diện",
+            "title": "Hình ảnh trong viewport không tải được",
+            "severity": "High",
+            "fix": "Kiểm tra src, đường dẫn media, quyền truy cập và trạng thái HTTP của ảnh.",
+            "status": "PASS",
+            "actual": "Không phát hiện ảnh lỗi trong viewport",
+            "expected": "Ảnh trong viewport tải thành công",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "RES-001",
+            "category": "Responsive",
+            "title": "Trang tràn chiều ngang",
+            "severity": "High",
+            "fix": "Kiểm tra phần tử vượt viewport, min-width, bảng và flex/grid. Bọc bảng trong vùng overflow-x-auto khi phù hợp.",
+            "status": "PASS",
+            "actual": "Vượt 0 px",
+            "expected": "Không tràn chiều ngang trang quá 2 px",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "A11Y-001",
+            "category": "Accessibility",
+            "title": "Ảnh hiển thị thiếu thuộc tính alt",
+            "severity": "Medium",
+            "fix": "Thêm alt mô tả ảnh có ý nghĩa; ảnh trang trí dùng alt=\"\".",
+            "status": "PASS",
+            "actual": "Không phát hiện ảnh thiếu alt trong viewport",
+            "expected": "Ảnh có thuộc tính alt",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "ERR-001",
+            "category": "Độ ổn định",
+            "title": "JavaScript phát sinh lỗi chưa xử lý",
+            "severity": "Medium",
+            "fix": "Kiểm tra stack/message, dữ liệu đầu vào và xử lý exception. Xác định mức ảnh hưởng đến tính năng.",
+            "status": "PASS",
+            "actual": "Không ghi nhận pageerror trong cửa sổ quan sát",
+            "expected": "Không phát sinh pageerror",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "ERR-002",
+            "category": "Độ ổn định",
+            "title": "Tài nguyên trả về HTTP 4xx/5xx",
+            "severity": "Medium",
+            "fix": "Kiểm tra URL tài nguyên, cấu hình CDN/API và response HTTP. Đối chiếu xem lỗi có ảnh hưởng người dùng.",
+            "status": "PASS",
+            "actual": "Không ghi nhận HTTP 4xx/5xx từ tài nguyên được phép",
+            "expected": "Tài nguyên được phép tải thành công",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          },
+          {
+            "id": "PERF-001",
+            "category": "Hiệu năng",
+            "title": "DOMContentLoaded vượt ngưỡng tham khảo",
+            "severity": "Medium",
+            "fix": "Đối chiếu nhiều lần đo; kiểm tra tài nguyên chặn render, script và thời gian phản hồi. Đây không phải điểm Lighthouse.",
+            "status": "PASS",
+            "actual": "72 ms",
+            "expected": "DOMContentLoaded ≤ 3000 ms (ngưỡng nội bộ)",
+            "url": "https://fixture.example/",
+            "device": "mobile"
+          }
+        ]
+      }
+    ],
+    "summary": {
+      "counts": {
+        "PASS": 10,
+        "FAIL": 0,
+        "REVIEW": 0,
+        "SKIP": 0
+      },
+      "score": 100,
+      "issues": 0,
+      "categories": {},
+      "severity": {
+        "Critical": 0,
+        "High": 0,
+        "Medium": 0,
+        "Low": 0
+      },
+      "pages": 1,
+      "visits": 1
+    }
+  },
+  "comparison": {
+    "fixed": [
+      "[\"SEO-001\",\"https://fixture.example/\",\"mobile\"]",
+      "[\"SEO-002\",\"https://fixture.example/\",\"mobile\"]",
+      "[\"SEO-003\",\"https://fixture.example/\",\"mobile\"]",
+      "[\"I18N-001\",\"https://fixture.example/\",\"mobile\"]",
+      "[\"RES-001\",\"https://fixture.example/\",\"mobile\"]"
+    ],
+    "persisting": [],
+    "unconfirmed": [],
+    "newFailures": []
+  }
+}

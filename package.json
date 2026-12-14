@@ -1,0 +1,33 @@
+{
+  "name": "auto-web-testing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "astro build",
+    "dev": "pnpm build && wrangler dev",
+    "deploy": "pnpm build && wrangler deploy",
+    "db:local": "wrangler d1 migrations apply auto-web-testing-db --local",
+    "db:remote": "wrangler d1 migrations apply auto-web-testing-db --remote",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node scripts/browser-smoke.mjs",
+    "test:web": "node scripts/scan-local.mjs",
+    "check:worker": "wrangler deploy --dry-run --outdir .worker-build",
+    "test:dom": "node scripts/dom-smoke.mjs"
+  },
+  "dependencies": {
+    "@astrojs/react": "^4.2.0",
+    "astro": "^5.7.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "hono": "^4.7.0",
+    "@cloudflare/playwright": "^1.3.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0",
+    "playwright": "^1.51.0"
+  }
+}

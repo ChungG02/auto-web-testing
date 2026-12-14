@@ -1,0 +1,76 @@
+TAP version 13
+# Subtest: normalize HTTPS URL, remove query and fragment
+ok 1 - normalize HTTPS URL, remove query and fragment
+  ---
+  duration_ms: 1.366082
+  type: 'test'
+  ...
+# Subtest: reject unsafe URLs
+ok 2 - reject unsafe URLs
+  ---
+  duration_ms: 0.379893
+  type: 'test'
+  ...
+# Subtest: allow only exact authorized hosts and exclude actions
+ok 3 - allow only exact authorized hosts and exclude actions
+  ---
+  duration_ms: 1.420455
+  type: 'test'
+  ...
+# Subtest: discovery deduplicates, stays same origin, skips query/actions/files
+ok 4 - discovery deduplicates, stays same origin, skips query/actions/files
+  ---
+  duration_ms: 1.211378
+  type: 'test'
+  ...
+# Subtest: request policy blocks writes and external navigation
+ok 5 - request policy blocks writes and external navigation
+  ---
+  duration_ms: 0.39786
+  type: 'test'
+  ...
+# Subtest: config bounded, deduplicates devices
+ok 6 - config bounded, deduplicates devices
+  ---
+  duration_ms: 0.379262
+  type: 'test'
+  ...
+# Subtest: rule-based issues and REVIEW for performance
+ok 7 - rule-based issues and REVIEW for performance
+  ---
+  duration_ms: 0.712175
+  type: 'test'
+  ...
+# Subtest: blocked image is REVIEW, not confirmed FAIL
+ok 8 - blocked image is REVIEW, not confirmed FAIL
+  ---
+  duration_ms: 0.330559
+  type: 'test'
+  ...
+# Subtest: score excludes REVIEW and distinguishes severity
+ok 9 - score excludes REVIEW and distinguishes severity
+  ---
+  duration_ms: 0.684623
+  type: 'test'
+  ...
+# Subtest: retest only counts fixed if the same check explicitly passes
+ok 10 - retest only counts fixed if the same check explicitly passes
+  ---
+  duration_ms: 0.72203
+  type: 'test'
+  ...
+# Subtest: markdown includes real run scope, issue and limitations
+ok 11 - markdown includes real run scope, issue and limitations
+  ---
+  duration_ms: 0.805035
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 111.109201

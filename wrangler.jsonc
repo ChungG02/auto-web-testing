@@ -1,0 +1,62 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "auto-web-testing",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-12-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+  },
+  "browser": {
+    "binding": "BROWSER",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "auto-web-testing-db",
+      "database_id": "61e6ed40-9fc2-45c6-92c1-c65339fcae87",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "EVIDENCE",
+      "bucket_name": "auto-web-testing-media",
+    },
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "SCAN_QUEUE",
+        "queue": "auto-web-testing-queue",
+      },
+    ],
+    "consumers": [
+      {
+        "queue": "auto-web-testing-queue",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_concurrency": 1,
+        "max_retries": 2,
+        "retry_delay": 30,
+        "dead_letter_queue": "auto-web-testing-dlq",
+      },
+      {
+        "queue": "auto-web-testing-dlq",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 3,
+      },
+    ],
+  },
+  "vars": {
+    "ADMIN_USER": "it",
+    "ALLOWED_HOSTS": "vinhquang.chungg02.workers.dev",
+    "ASSET_HOSTS": "cdn.jsdelivr.net,upload.wikimedia.org,maps.google.com",
+    "MAX_PAGES": "5",
+  },
+}

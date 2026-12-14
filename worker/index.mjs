@@ -1,0 +1,67 @@
+import { Hono } from 'hono';
+import { launch } from '@cloudflare/playwright';
+import { validateTarget, splitHosts, scanConfig } from '../packages/core/policy.mjs';
+import { runScan } from '../packages/core/engine.mjs';
+import { compareRuns } from '../packages/core/rules.mjs';
+import { markdownReport } from '../packages/core/report.mjs';
+const app=new Hono();
+const now=()=>new Date().toISOString();
+const safeId=id=>/^[0-9a-f-]{36}$/.test(id||'');
+function eq(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
+app.use('*',async(c,next)=>{
+  c.header('Cache-Control','private, no-store');c.header('X-Content-Type-Options','nosniff');c.header('X-Frame-Options','DENY');c.header('Referrer-Policy','no-referrer');
+  if(!c.env.ADMIN_PASSWORD||c.env.ADMIN_PASSWORD.length<16)return c.text('Cấu hình ADMIN_PASSWORD tối thiểu 16 ký tự trước khi dùng.',503);
+  let auth='';try{const h=c.req.header('Authorization')||'';if(h.startsWith('Basic '))auth=atob(h.slice(6));}catch{}
+  if(!eq(auth,`${c.env.ADMIN_USER||'it'}:${c.env.ADMIN_PASSWORD}`)){c.header('WWW-Authenticate','Basic realm="Auto Web Testing", charset="UTF-8"');return c.text('Yêu cầu đăng nhập.',401);}
+  if(!['GET','HEAD'].includes(c.req.method)){
+    if(c.req.header('Origin')!==new URL(c.req.url).origin||!c.req.header('Content-Type')?.startsWith('application/json'))return c.json({error:'Origin hoặc Content-Type không hợp lệ.'},403);
+  }
+  await next();
+});
+app.get('/api/health',c=>c.json({ok:true,version:'0.1.1',allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/runs',async c=>{
+  const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
+  return c.json(results.map(r=>({...r,summary:r.summary?JSON.parse(r.summary):null})));
+});
+async function getRun(db,id){if(!safeId(id))return null;const r=await db.prepare('SELECT * FROM runs WHERE id=?').bind(id).first();return r?{...r,config:JSON.parse(r.config_json),result:r.result_json?JSON.parse(r.result_json):null,config_json:undefined,result_json:undefined,attempt_token:undefined}:null;}
+app.get('/api/runs/:id',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));return r?c.json(r):c.json({error:'Không tìm thấy lần kiểm thử.'},404)});
+async function createRun(c,input,previous=null){
+  let target,config;try{target=validateTarget(input.url,splitHosts(c.env.ALLOWED_HOSTS));config=scanConfig(input,c.env.MAX_PAGES);}catch(e){return c.json({error:e.message},400);}
+  const project=String(input.project||new URL(target).hostname).trim().slice(0,120)||new URL(target).hostname;
+  const id=crypto.randomUUID(),t=now();
+  // Prevent unbounded submissions by trusted users; exact concurrency handled by queue.
+  const active=await c.env.DB.prepare("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running')").first();
+  if(active.n>=5)return c.json({error:'Đã có 5 tác vụ đang chờ hoặc chạy. Hãy xem lịch sử.'},429);
+  await c.env.DB.prepare('INSERT INTO runs(id,project,target_url,config_json,status,previous_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(id,project,target,JSON.stringify(config),'queued',previous,t,t).run();
+  try{await c.env.SCAN_QUEUE.send({runId:id});}catch(e){await c.env.DB.prepare("UPDATE runs SET status='failed',error=?,updated_at=? WHERE id=?").bind('Không gửi được tác vụ vào Queue.',now(),id).run();return c.json({error:'Không gửi được tác vụ vào Queue.',id},503);}
+  return c.json({id,status:'queued'},202);
+}
+app.post('/api/runs',async c=>{let input;try{const body=await c.req.text();if(body.length>8192)return c.json({error:'Body quá lớn.'},413);input=JSON.parse(body);if(!input||typeof input!=='object'||Array.isArray(input))throw Error();}catch{return c.json({error:'JSON không hợp lệ.'},400)}return createRun(c,input)});
+app.post('/api/runs/:id/retest',async c=>{const old=await getRun(c.env.DB,c.req.param('id'));if(!old)return c.json({error:'Không tìm thấy.'},404);if(['queued','running'].includes(old.status))return c.json({error:'Lần kiểm thử chưa kết thúc.'},409);return createRun(c,{url:old.target_url,project:old.project,...old.config},old.id)});
+app.get('/api/runs/:id/report.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return new Response(markdownReport(r),{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="awt-${r.id}.md"`,'Cache-Control':'private, no-store'}})});
+app.get('/api/runs/:id/evidence/:file',async c=>{
+  const r=await getRun(c.env.DB,c.req.param('id'));const file=c.req.param('file');if(!r?.result||!/^\d+-[a-z]+\.png$/.test(file))return c.notFound();
+  const key=r.result.results.find(p=>p.screenshot?.endsWith('/'+file))?.screenshot;if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
+  const obj=await c.env.EVIDENCE.get(key);if(!obj)return c.notFound();return new Response(obj.body,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+});
+app.all('/api/*',c=>c.json({error:'API không tồn tại.'},404));
+app.all('*',c=>c.env.ASSETS.fetch(c.req.raw));
+app.onError((err,c)=>{console.error('AWT request error',err.message);return c.json({error:'Lỗi hệ thống. Kiểm tra Worker logs.'},500)});
+async function consumeRun(env,id,attempts){
+  const r=await getRun(env.DB,id);if(!r||['completed','partial','failed'].includes(r.status))return;
+  const target=validateTarget(r.target_url,splitHosts(env.ALLOWED_HOSTS));
+  const token=crypto.randomUUID();
+  await env.DB.prepare("UPDATE runs SET status='running',attempt_token=?,updated_at=?,error=NULL WHERE id=? AND status IN ('queued','running')").bind(token,now(),id).run();
+  let browser;
+  try{
+    browser=await launch(env.BROWSER);
+    const result=await runScan({browser,target,config:r.config,assetHosts:splitHosts(env.ASSET_HOSTS),saveScreenshot:async(buf,meta)=>{const key=`runs/${id}/${token}/${meta.index}-${meta.device}.png`;await env.EVIDENCE.put(key,buf,{httpMetadata:{contentType:'image/png'}});return key;},onProgress:async()=>{await env.DB.prepare('UPDATE runs SET updated_at=? WHERE id=? AND attempt_token=?').bind(now(),id,token).run();}});
+    if(r.previous_id){const old=await getRun(env.DB,r.previous_id);if(old?.result)result.comparison=compareRuns(old.result,result);}
+    await env.DB.prepare('UPDATE runs SET status=?,result_json=?,updated_at=?,error=NULL WHERE id=? AND attempt_token=?').bind(result.partial?'partial':'completed',JSON.stringify(result),now(),id,token).run();
+  }catch(e){
+    console.error('AWT run failed',id,String(e.message||e).slice(0,300));
+    if(attempts>=3){await env.DB.prepare("UPDATE runs SET status='failed',error=?,updated_at=? WHERE id=? AND attempt_token=?").bind('Không hoàn thành sau các lần thử. Kiểm tra Browser Run, D1 và R2.',now(),id,token).run();return;}
+    await env.DB.prepare("UPDATE runs SET status='queued',error=?,updated_at=? WHERE id=? AND attempt_token=?").bind('Lỗi môi trường, Queue sẽ thử lại.',now(),id,token).run();throw e;
+  }finally{if(browser)await browser.close().catch(()=>{});}
+}
+export default {fetch:app.fetch,async queue(batch,env){for(const message of batch.messages){const id=message.body?.runId;if(!safeId(id)){message.ack();continue;}try{if(batch.queue==='auto-web-testing-dlq'){await env.DB.prepare("UPDATE runs SET status='failed',error=?,updated_at=? WHERE id=? AND status IN ('queued','running')").bind('Tác vụ đã vượt số lần thử lại.',now(),id).run();}else await consumeRun(env,id,message.attempts);message.ack();}catch(e){console.error('AWT queue error',String(e.message||e).slice(0,200));message.retry({delaySeconds:30});}}}};
