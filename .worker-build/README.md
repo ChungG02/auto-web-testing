@@ -1,1 +1,0 @@
-This folder contains the built output assets for the worker "auto-web-testing" generated at 2026-12-14T10:19:34.017Z.
