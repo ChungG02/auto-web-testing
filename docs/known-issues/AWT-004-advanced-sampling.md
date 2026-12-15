@@ -1,0 +1,3 @@
+# AWT-004 — Hạn chế kiểm tra tương tác và lấy mẫu responsive
+
+v0.2 chỉ đọc DOM ở viewport ban đầu; kết quả có thể bỏ qua trạng thái menu/carousel hoặc breakpoint hẹp. v0.3-dev.1 thêm mẫu tương tác có khai báo ngữ nghĩa, CTA trial, native validity, animation và breakpoint bổ sung. Cơ chế cô lập mạng được bật trước click; trang phụ thuộc API có thể không đổi trạng thái trong môi trường này. Giữ REVIEW hoặc SKIP thay vì kết luận lỗi website. Regression: thử menu/carousel có và không thay đổi, width 320px tràn và không tràn, guard off, không submit form. Không tự kết luận retest thành công khi nhóm không xuất hiện lại.

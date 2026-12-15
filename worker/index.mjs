@@ -6,6 +6,7 @@ import { compareRuns } from '../packages/core/rules.mjs';
 import {groupIssues,WORKFLOW_STATES,compareIssueGroups} from '../packages/core/issue-management.mjs';
 import { markdownReport } from '../packages/core/report.mjs';
 import {leaderMarkdown,developerMarkdown,leaderHtml} from '../packages/core/release-report.mjs';
+import {matchKnowledge} from '../packages/core/fix-recommendation.mjs';
 import {validateKnowledge,knowledgeMarkdown} from '../packages/core/knowledge.mjs';
 const app=new Hono();
 const now=()=>new Date().toISOString();
@@ -21,7 +22,7 @@ app.use('*',async(c,next)=>{
   }
   await next();
 });
-app.get('/api/health',c=>c.json({ok:true,version:'0.2.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'0.3.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 app.get('/api/runs',async c=>{
   const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,config_json,json_extract(result_json,\'$.version\') AS version,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
   return c.json(results.map(r=>({...r,summary:r.summary?JSON.parse(r.summary):null,config:JSON.parse(r.config_json),config_json:undefined})));
@@ -29,7 +30,7 @@ app.get('/api/runs',async c=>{
 async function getRun(db,id){if(!safeId(id))return null;const r=await db.prepare('SELECT * FROM runs WHERE id=?').bind(id).first();return r?{...r,config:JSON.parse(r.config_json),result:r.result_json?JSON.parse(r.result_json):null,config_json:undefined,result_json:undefined,attempt_token:undefined}:null;}
 app.get('/api/runs/:id',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));return r?c.json(r):c.json({error:'Không tìm thấy lần kiểm thử.'},404)});
 async function createRun(c,input,previous=null){
-  let target,config;try{target=validateTarget(input.url,splitHosts(c.env.ALLOWED_HOSTS));config=scanConfig(input,c.env.MAX_PAGES);}catch(e){return c.json({error:e.message},400);}
+  let target,config;try{target=validateTarget(input.url,splitHosts(c.env.ALLOWED_HOSTS));config=scanConfig(input,c.env.MAX_PAGES);if(config.validation?.oldUrl)config.validation.oldUrl=validateTarget(config.validation.oldUrl,splitHosts(c.env.ALLOWED_HOSTS));}catch(e){return c.json({error:e.message},400);}
   const project=String(input.project||new URL(target).hostname).trim().slice(0,120)||new URL(target).hostname;
   const id=crypto.randomUUID(),t=now();
   // Prevent unbounded submissions by trusted users; exact concurrency handled by queue.
@@ -57,7 +58,10 @@ app.post('/api/runs/:id/workflow',async c=>{
 app.get('/api/runs/:id/report.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return new Response(markdownReport(r),{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="awt-${r.id}.md"`,'Cache-Control':'private, no-store'}})});
 const mdResponse=(body,name)=>new Response(body,{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${name}"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 app.get('/api/runs/:id/leader.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return mdResponse(leaderMarkdown(r),`awt-${r.id}-leader.md`)});
-app.get('/api/runs/:id/developer.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);const {results}=await c.env.DB.prepare('SELECT group_key,state,note FROM issue_workflow WHERE run_id=?').bind(r.id).all();return mdResponse(developerMarkdown(r,results),`awt-${r.id}-developer.md`)});
+// Knowledge reuse is read-only, scoped to the same project and exact target URL.
+async function knowledgeForRun(db,r){const {results}=await db.prepare("SELECT k.* FROM knowledge_base k JOIN runs source ON source.id=k.run_id WHERE k.project=? AND source.project=? AND source.target_url=? AND k.run_id<>? AND k.state='verified_manual' ORDER BY k.updated_at DESC LIMIT 100").bind(r.project,r.project,r.target_url,r.id).all();return results;}
+app.get('/api/runs/:id/knowledge-matches',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);const rows=await knowledgeForRun(c.env.DB,r);return c.json(Object.fromEntries(groupIssues(r.result.results).map(g=>[g.key,matchKnowledge(g,rows,r.project)]).filter(([,v])=>v.length)));});
+app.get('/api/runs/:id/developer.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);const {results}=await c.env.DB.prepare('SELECT group_key,state,note FROM issue_workflow WHERE run_id=?').bind(r.id).all();return mdResponse(developerMarkdown(r,results,await knowledgeForRun(c.env.DB,r)),`awt-${r.id}-developer.md`)});
 app.get('/api/runs/:id/leader.html',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return new Response(leaderHtml(r),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}})});
 app.get('/api/knowledge',async c=>{const {results}=await c.env.DB.prepare('SELECT * FROM knowledge_base ORDER BY updated_at DESC LIMIT 100').all();return c.json(results)});
 app.get('/api/knowledge/:id/report.md',async c=>{const id=c.req.param('id');if(!safeId(id))return c.notFound();const row=await c.env.DB.prepare('SELECT * FROM knowledge_base WHERE id=?').bind(id).first();return row?mdResponse(knowledgeMarkdown(row),`AWT-KB-${id}.md`):c.notFound()});
@@ -70,7 +74,7 @@ app.post('/api/runs/:id/knowledge',async c=>{
 });
 app.get('/api/runs/:id/evidence/:file',async c=>{
   const r=await getRun(c.env.DB,c.req.param('id'));const file=c.req.param('file');if(!r?.result||!/^\d+-[a-z]+\.png$/.test(file))return c.notFound();
-  const key=r.result.results.find(p=>p.screenshot?.endsWith('/'+file))?.screenshot;if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
+  const key=r.result.results.flatMap(p=>[p.screenshot,...(p.checks||[]).map(c=>c.screenshot)]).find(k=>k?.endsWith('/'+file));if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
   const obj=await c.env.EVIDENCE.get(key);if(!obj)return c.notFound();return new Response(obj.body,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 });
 app.all('/api/*',c=>c.json({error:'API không tồn tại.'},404));
@@ -84,7 +88,7 @@ async function consumeRun(env,id,attempts){
   let browser;
   try{
     browser=await launch(env.BROWSER);
-    const result=await runScan({browser,target,config:r.config,assetHosts:splitHosts(env.ASSET_HOSTS),saveScreenshot:async(buf,meta)=>{const key=`runs/${id}/${token}/${meta.index}-${meta.device}.png`;await env.EVIDENCE.put(key,buf,{httpMetadata:{contentType:'image/png'}});return key;},onProgress:async()=>{await env.DB.prepare('UPDATE runs SET updated_at=? WHERE id=? AND attempt_token=?').bind(now(),id,token).run();}});
+    const result=await runScan({browser,target,config:r.config,allowOld:raw=>{try{return !!validateTarget(raw,splitHosts(env.ALLOWED_HOSTS));}catch{return false;}},assetHosts:splitHosts(env.ASSET_HOSTS),saveScreenshot:async(buf,meta)=>{const key=`runs/${id}/${token}/${meta.index}-${meta.device}.png`;await env.EVIDENCE.put(key,buf,{httpMetadata:{contentType:'image/png'}});return key;},onProgress:async()=>{await env.DB.prepare('UPDATE runs SET updated_at=? WHERE id=? AND attempt_token=?').bind(now(),id,token).run();}});
     if(r.previous_id){const old=await getRun(env.DB,r.previous_id);if(old?.result){result.comparison=compareRuns(old.result,result);result.groupComparison=compareIssueGroups(old.result,result);}}
     await env.DB.prepare('UPDATE runs SET status=?,result_json=?,updated_at=?,error=NULL WHERE id=? AND attempt_token=?').bind(result.partial?'partial':'completed',JSON.stringify(result),now(),id,token).run();
   }catch(e){

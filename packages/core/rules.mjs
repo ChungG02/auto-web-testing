@@ -1,7 +1,11 @@
+import {VALIDATION_RULES} from './website-validation.mjs';
+import {ADVANCED_RULES} from './advanced-browser.mjs';
 import {UNIVERSAL_RULES,universalChecks} from './universal.mjs';
 // Rules are deterministic and intentionally bounded. REVIEW is never counted as PASS.
 export const RULES={
  ...UNIVERSAL_RULES,
+ ...ADVANCED_RULES,
+ ...VALIDATION_RULES,
  'LINK-001':{category:'Liên kết',title:'Trang không trả về HTTP thành công',severity:'High',fix:'Kiểm tra route, trạng thái deploy, redirect hoặc nội dung bị xóa. Sửa đường dẫn hoặc cấu hình chuyển hướng đúng đích.'},
  'SEO-001':{category:'SEO',title:'Thiếu tiêu đề trang',severity:'Medium',fix:'Bổ sung thẻ <title> riêng, mô tả đúng nội dung của trang.'},
  'SEO-002':{category:'SEO',title:'Thiếu meta description',severity:'Medium',fix:'Bổ sung meta description trong layout hoặc trường SEO của CMS.'},
@@ -19,7 +23,7 @@ export const RULES={
 };
 export function record(id,status,actual,expected,extra={}) {
   const r=RULES[id]; if(!r)throw Error('Unknown rule');
-  return {id,...r,status,actual:String(actual).slice(0,1200),expected,...extra};
+  return {id,...r,status,actual:String(actual).slice(0,1200),expected,...(status==='SKIP'?{skipReason:'UNSPECIFIED'}:{}),...extra};
 }
 export function evaluateSnapshot(s, logs, {desktopOnly=false}={}) {
   const out=[]; const check=(id,fail,actual,expected,extra)=>out.push(record(id,fail?'FAIL':'PASS',actual,expected,extra));

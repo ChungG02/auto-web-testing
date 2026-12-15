@@ -26,7 +26,7 @@ export function classifyWithDom(urlType, hints=[]){
 export function universalChecks(u, record, primary){
  if(!u)return [];
  const out=[];
- const add=(id,items,expected,scanned, extra={})=>{const list=items||[];out.push(record(id,list.length?'REVIEW':scanned?'PASS':'SKIP',list.length?`${list.length} dấu hiệu (mẫu tối đa 10)`:scanned?'Không ghi nhận dấu hiệu trong mẫu':'Không có phần tử phù hợp',expected,{...extra,elements:list.slice(0,10).map(x=>({...x,fix:UNIVERSAL_RULES[id].fix}))}));};
+ const add=(id,items,expected,scanned, extra={})=>{const list=items||[];out.push(record(id,list.length?'REVIEW':scanned?'PASS':'SKIP',list.length?`${list.length} dấu hiệu (mẫu tối đa 10)`:scanned?'Không ghi nhận dấu hiệu trong mẫu':'Không có phần tử phù hợp',expected,{...(!list.length&&!scanned?{skipReason:'NO_SAMPLE'}:{}),...extra,elements:list.slice(0,10).map(x=>({...x,fix:UNIVERSAL_RULES[id].fix}))}));};
  if(primary){
   add('SEO-004',u.canonicalIssues,'Một canonical tuyệt đối hợp lệ',true);
   add('SEO-005',u.headingIssues,'Cấu trúc heading nhất quán',u.headingCount>0);
@@ -71,5 +71,5 @@ export async function probeLinks({links,target,base=target,fetcher=globalThis.fe
 }
 export function linkCheck(record,{rows,skipped,total}){
  const bad=rows.filter(x=>x.state!=='PASS');const status=bad.some(x=>x.state==='FAIL')?'FAIL':bad.length?'REVIEW':rows.length?'PASS':'SKIP';
- return record('LINK-002',status,`${rows.length}/${total} liên kết được kiểm tra; ${skipped} ngoài ngân sách; ${bad.length} bất thường`,'Liên kết được lấy mẫu trả về HTTP 2xx',{...(bad.length&&bad.every(x=>x.source==='environment')?{source:'environment'}:{}),elements:bad.slice(0,10).map(x=>({...x,fix:x.source==='environment'?'Kiểm tra lại trong phạm vi cho phép; không sửa href chỉ vì chưa nhận được phản hồi.':UNIVERSAL_RULES['LINK-002'].fix})),coverage:{checked:rows.length,total,skipped},auditedLinks:rows.map(x=>({url:x.url,state:x.state,httpStatus:x.httpStatus,reason:x.reason,source:x.source,retried:x.retried}))});
+ return record('LINK-002',status,`${rows.length}/${total} liên kết được kiểm tra; ${skipped} ngoài ngân sách; ${bad.length} bất thường`,'Liên kết được lấy mẫu trả về HTTP 2xx',{...(status==='SKIP'?{skipReason:total?'BUDGET_EXHAUSTED':'NO_SAMPLE'}:{}),...(bad.length&&bad.every(x=>x.source==='environment')?{source:'environment'}:{}),elements:bad.slice(0,10).map(x=>({...x,fix:x.source==='environment'?'Kiểm tra lại trong phạm vi cho phép; không sửa href chỉ vì chưa nhận được phản hồi.':UNIVERSAL_RULES['LINK-002'].fix})),coverage:{checked:rows.length,total,skipped},auditedLinks:rows.map(x=>({url:x.url,state:x.state,httpStatus:x.httpStatus,reason:x.reason,source:x.source,retried:x.retried}))});
 }

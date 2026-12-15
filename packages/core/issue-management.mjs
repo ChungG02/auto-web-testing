@@ -1,4 +1,5 @@
 // Derived from immutable scan results. Workflow states never change test outcomes.
+import {enrichRecommendation} from './fix-recommendation.mjs';
 import {issueCategory,isEnvironmentIssue} from './rules.mjs';
 export const WORKFLOW_STATES=['open','in_progress','resolved','ignored'];
 export const WORKFLOW_LABELS={open:'Mở',in_progress:'Đang xử lý',resolved:'Đã xử lý (thủ công)',ignored:'Chấp nhận / bỏ qua'};
@@ -18,13 +19,17 @@ const hints={
  'UI-001':{cause:'Ảnh có dấu hiệu chưa tải được; xác minh HTTP và chính sách trước khi sửa.',code:'<img src="/media/anh-hop-le.webp" alt="Mô tả ảnh" />'},
  'A11Y-001':{cause:'Ảnh thiếu thuộc tính alt.',code:'<img src="/media/anh.webp" alt="Mô tả ảnh có ý nghĩa" />'},
 };
-export function recommendation(c,e){
+function baseRecommendation(c,e){
  if(c.id==='LINK-002'){
   if(e?.state==='FAIL'&&[404,410].includes(e.httpStatus))return {cause:`Đích trả HTTP ${e.httpStatus}.`,action:'Kiểm tra route và href; khôi phục trang hoặc chuyển hướng đến nội dung tương đương.',code:'<a href="/duong-dan-hop-le">Nội dung liên kết</a>'};
   return {cause:e?.reason||'Chưa xác nhận HTTP thành công.',action:'Kiểm tra lại URL và response trong phạm vi cho phép; không sửa href chỉ vì timeout hoặc hết ngân sách.'};
  }
  if(isEnvironmentIssue(c)||e?.source==='environment')return {cause:e?.reason||'Giới hạn môi trường kiểm thử.',action:'Xác minh cấu hình và phạm vi được phép trước khi thay đổi website.'};
  return {...(hints[c.id]||{cause:'Quan sát theo quy tắc; chưa xác nhận nguyên nhân gốc.'}),action:e?.fix||c.fix};
+}
+export function recommendation(c,e){
+ const environment=isEnvironmentIssue(c)||e?.source==='environment'||(c.id==='LINK-002'&&e?.httpStatus==null&&e?.state==='REVIEW');
+ return enrichRecommendation(c,e,baseRecommendation(c,e),environment);
 }
 export function groupIssues(results=[]){
  const groups=new Map();
@@ -42,7 +47,7 @@ export function groupIssues(results=[]){
    let g=groups.get(key);if(!g){g={key,id:c.id,title:c.title,category,target,status,severity:c.severity,environment,occurrences:[],recommendation:recommendation(c,e)};groups.set(key,g);}
    if(statusRank[status]<statusRank[g.status]){g.status=status;g.recommendation=recommendation(c,e);}
    const occurrence=g.occurrences.find(o=>o.url===url&&o.device===device&&o.status===status);
-   if(occurrence){if(e)occurrence.elements.push(e);}else g.occurrences.push({...c,url,device,status,category,source:environment?'environment':c.source,rawActual:c.actual,actual:c.id==='LINK-002'&&e?`${e.url} · ${e.httpStatus==null?'Không có HTTP status':'HTTP '+e.httpStatus} · ${e.reason||e.state}`:c.actual,elements:e?[e]:[],evidenceError:p.evidenceError});
+   if(occurrence){if(e)occurrence.elements.push(e);}else g.occurrences.push({...c,url,device,status,category,source:environment?'environment':c.source,rawActual:c.actual,actual:c.id==='LINK-002'&&e?`${e.url} · ${e.httpStatus==null?'Không có HTTP status':'HTTP '+e.httpStatus} · ${e.reason||e.state}`:c.actual,elements:e?[e]:[],evidenceError:c.evidenceError||p.evidenceError});
   }
  }
  return [...groups.values()].map(g=>({...g,pages:new Set(g.occurrences.map(x=>x.url)).size,devices:[...new Set(g.occurrences.map(x=>x.device))],elementCount:g.occurrences.reduce((n,x)=>n+x.elements.length,0)})).sort((a,b)=>statusRank[a.status]-statusRank[b.status]||Number(a.environment)-Number(b.environment)||(rank[a.severity]??9)-(rank[b.severity]??9)||a.key.localeCompare(b.key));
@@ -60,7 +65,8 @@ export function compareIssueGroups(previous,current){
  const checks=current.results.flatMap(p=>p.checks||[]);
  const rows=old.map(g=>{const match=newKeys.get(g.key);if(match)return {key:g.key,id:g.id,target:g.target,outcome:match.status==='FAIL'?'persisting':'review'};
  let confirmed=false;
- if(g.id==='LINK-002')confirmed=checks.some(c=>c.id==='LINK-002'&&c.auditedLinks?.some(a=>a.url===g.target&&a.state==='PASS'));
+ if(g.occurrences.some(o=>o.advanced))confirmed=false;
+ else if(g.id==='LINK-002')confirmed=checks.some(c=>c.id==='LINK-002'&&c.auditedLinks?.some(a=>a.url===g.target&&a.state==='PASS'));
  else if(g.occurrences.every(o=>!o.elements.length))confirmed=g.occurrences.every(o=>checks.some(c=>c.id===o.id&&c.url===o.url&&c.device===o.device&&c.status==='PASS'));
  return {key:g.key,id:g.id,target:g.target,outcome:confirmed?'verified_pass':'unconfirmed'};});
  for(const g of next)if(!old.some(o=>o.key===g.key))rows.push({key:g.key,id:g.id,target:g.target,outcome:g.status==='FAIL'?'new_failure':'new_review'});
