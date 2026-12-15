@@ -23,7 +23,7 @@ export const RULES={
 };
 export function record(id,status,actual,expected,extra={}) {
   const r=RULES[id]; if(!r)throw Error('Unknown rule');
-  return {id,...r,status,actual:String(actual).slice(0,1200),expected,...extra};
+  return {id,...r,status,actual:String(actual).slice(0,1200),expected,...(status==='SKIP'?{skipReason:'UNSPECIFIED'}:{}),...extra};
 }
 export function evaluateSnapshot(s, logs, {desktopOnly=false}={}) {
   const out=[]; const check=(id,fail,actual,expected,extra)=>out.push(record(id,fail?'FAIL':'PASS',actual,expected,extra));

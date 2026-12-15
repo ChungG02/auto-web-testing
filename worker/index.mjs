@@ -6,6 +6,7 @@ import { compareRuns } from '../packages/core/rules.mjs';
 import {groupIssues,WORKFLOW_STATES,compareIssueGroups} from '../packages/core/issue-management.mjs';
 import { markdownReport } from '../packages/core/report.mjs';
 import {leaderMarkdown,developerMarkdown,leaderHtml} from '../packages/core/release-report.mjs';
+import {matchKnowledge} from '../packages/core/fix-recommendation.mjs';
 import {validateKnowledge,knowledgeMarkdown} from '../packages/core/knowledge.mjs';
 const app=new Hono();
 const now=()=>new Date().toISOString();
@@ -21,7 +22,7 @@ app.use('*',async(c,next)=>{
   }
   await next();
 });
-app.get('/api/health',c=>c.json({ok:true,version:'0.3.0-dev.2',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'0.3.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 app.get('/api/runs',async c=>{
   const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,config_json,json_extract(result_json,\'$.version\') AS version,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
   return c.json(results.map(r=>({...r,summary:r.summary?JSON.parse(r.summary):null,config:JSON.parse(r.config_json),config_json:undefined})));
@@ -57,7 +58,10 @@ app.post('/api/runs/:id/workflow',async c=>{
 app.get('/api/runs/:id/report.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return new Response(markdownReport(r),{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="awt-${r.id}.md"`,'Cache-Control':'private, no-store'}})});
 const mdResponse=(body,name)=>new Response(body,{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${name}"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 app.get('/api/runs/:id/leader.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return mdResponse(leaderMarkdown(r),`awt-${r.id}-leader.md`)});
-app.get('/api/runs/:id/developer.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);const {results}=await c.env.DB.prepare('SELECT group_key,state,note FROM issue_workflow WHERE run_id=?').bind(r.id).all();return mdResponse(developerMarkdown(r,results),`awt-${r.id}-developer.md`)});
+// Knowledge reuse is read-only, scoped to the same project and exact target URL.
+async function knowledgeForRun(db,r){const {results}=await db.prepare("SELECT k.* FROM knowledge_base k JOIN runs source ON source.id=k.run_id WHERE k.project=? AND source.project=? AND source.target_url=? AND k.run_id<>? AND k.state='verified_manual' ORDER BY k.updated_at DESC LIMIT 100").bind(r.project,r.project,r.target_url,r.id).all();return results;}
+app.get('/api/runs/:id/knowledge-matches',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);const rows=await knowledgeForRun(c.env.DB,r);return c.json(Object.fromEntries(groupIssues(r.result.results).map(g=>[g.key,matchKnowledge(g,rows,r.project)]).filter(([,v])=>v.length)));});
+app.get('/api/runs/:id/developer.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);const {results}=await c.env.DB.prepare('SELECT group_key,state,note FROM issue_workflow WHERE run_id=?').bind(r.id).all();return mdResponse(developerMarkdown(r,results,await knowledgeForRun(c.env.DB,r)),`awt-${r.id}-developer.md`)});
 app.get('/api/runs/:id/leader.html',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return new Response(leaderHtml(r),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}})});
 app.get('/api/knowledge',async c=>{const {results}=await c.env.DB.prepare('SELECT * FROM knowledge_base ORDER BY updated_at DESC LIMIT 100').all();return c.json(results)});
 app.get('/api/knowledge/:id/report.md',async c=>{const id=c.req.param('id');if(!safeId(id))return c.notFound();const row=await c.env.DB.prepare('SELECT * FROM knowledge_base WHERE id=?').bind(id).first();return row?mdResponse(knowledgeMarkdown(row),`AWT-KB-${id}.md`):c.notFound()});

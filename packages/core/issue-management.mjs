@@ -1,4 +1,5 @@
 // Derived from immutable scan results. Workflow states never change test outcomes.
+import {enrichRecommendation} from './fix-recommendation.mjs';
 import {issueCategory,isEnvironmentIssue} from './rules.mjs';
 export const WORKFLOW_STATES=['open','in_progress','resolved','ignored'];
 export const WORKFLOW_LABELS={open:'Mở',in_progress:'Đang xử lý',resolved:'Đã xử lý (thủ công)',ignored:'Chấp nhận / bỏ qua'};
@@ -18,13 +19,17 @@ const hints={
  'UI-001':{cause:'Ảnh có dấu hiệu chưa tải được; xác minh HTTP và chính sách trước khi sửa.',code:'<img src="/media/anh-hop-le.webp" alt="Mô tả ảnh" />'},
  'A11Y-001':{cause:'Ảnh thiếu thuộc tính alt.',code:'<img src="/media/anh.webp" alt="Mô tả ảnh có ý nghĩa" />'},
 };
-export function recommendation(c,e){
+function baseRecommendation(c,e){
  if(c.id==='LINK-002'){
   if(e?.state==='FAIL'&&[404,410].includes(e.httpStatus))return {cause:`Đích trả HTTP ${e.httpStatus}.`,action:'Kiểm tra route và href; khôi phục trang hoặc chuyển hướng đến nội dung tương đương.',code:'<a href="/duong-dan-hop-le">Nội dung liên kết</a>'};
   return {cause:e?.reason||'Chưa xác nhận HTTP thành công.',action:'Kiểm tra lại URL và response trong phạm vi cho phép; không sửa href chỉ vì timeout hoặc hết ngân sách.'};
  }
  if(isEnvironmentIssue(c)||e?.source==='environment')return {cause:e?.reason||'Giới hạn môi trường kiểm thử.',action:'Xác minh cấu hình và phạm vi được phép trước khi thay đổi website.'};
  return {...(hints[c.id]||{cause:'Quan sát theo quy tắc; chưa xác nhận nguyên nhân gốc.'}),action:e?.fix||c.fix};
+}
+export function recommendation(c,e){
+ const environment=isEnvironmentIssue(c)||e?.source==='environment'||(c.id==='LINK-002'&&e?.httpStatus==null&&e?.state==='REVIEW');
+ return enrichRecommendation(c,e,baseRecommendation(c,e),environment);
 }
 export function groupIssues(results=[]){
  const groups=new Map();
