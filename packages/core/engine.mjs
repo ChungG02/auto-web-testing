@@ -1,5 +1,6 @@
 import { VIEWPORTS, discoverLinks, canRequest } from './policy.mjs';
 import { record, evaluateSnapshot, summarize } from './rules.mjs';
+import { discoverSitemaps, classifyPage, nextPage } from './discovery.mjs';
 // Executed inside Chromium; keep it self-contained for Playwright serialization.
 export function readPageSnapshot() {
   const esc=s=>CSS.escape(s);
@@ -20,12 +21,16 @@ export function readPageSnapshot() {
 }
 const truncate=s=>String(s).slice(0,400);
 const safeError=e=>String(e?.message||e).replace(/\bhttps?:\/\/[^\s]+/g,x=>x.split('?')[0]).slice(0,300);
-export async function runScan({browser,target,config,assetHosts=[],saveScreenshot=async()=>null,allowHttp=false,onProgress=async()=>{},fixtureHandler=null}) {
-  const pending=[target],visited=new Set(),results=[]; let found=new Set([target]); const primary=config.devices[0];
+export async function runScan({browser,target,config,assetHosts=[],saveScreenshot=async()=>null,allowHttp=false,onProgress=async()=>{},fixtureHandler=null,sitemapFetcher=null}) {
+  const pending=[target],visited=new Set(),results=[],visitedTypes=new Set(); const found=new Set([target]); const primary=config.devices[0];
+  const sources=new Map([[target,new Set(['target'])]]); let discoveryCapped=false;
+  const addFound=(link,source)=>{if(!found.has(link)){if(found.size>=500){discoveryCapped=true;return;}found.add(link);pending.push(link);}if(!sources.has(link))sources.set(link,new Set());sources.get(link).add(source);};
+  const sitemap=fixtureHandler&&!sitemapFetcher ? {urls:[],files:0,parsed:0,capped:false,notes:[]} : await discoverSitemaps(target,{fetcher:sitemapFetcher||globalThis.fetch,allowHttp});
+  for(const link of sitemap.urls)addFound(link,'sitemap');
   while(pending.length&&visited.size<config.maxPages){
-    const url=pending.shift();if(visited.has(url))continue;visited.add(url);
+    const url=visited.size===0?pending.shift():nextPage(pending,visitedTypes);if(visited.has(url))continue;visited.add(url);visitedTypes.add(classifyPage(url));
     for(const device of config.devices){
-      const result={url,device,checks:[],screenshot:null,finalUrl:null,elapsedMs:0};const start=Date.now();
+      const result={url,device,pageType:classifyPage(url),checks:[],screenshot:null,finalUrl:null,elapsedMs:0};const start=Date.now();
       const logs={errors:[],http:[],failed:[],blocked:[],network:[]};
       // Full URL keys are used for matching, independent of display caps.
       const blockedRequests=new WeakSet(), blockedUrls=new Set(), network=new Map();
@@ -62,8 +67,7 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
           result.viewport=s.viewport;
           result.checks.push(...evaluateSnapshot(s,logs,{desktopOnly:device===primary}));
           for(const link of discoverLinks(s.links,target,{allowHttp})){
-            if(found.size>=500)break;
-            if(!found.has(link)){found.add(link);pending.push(link);}
+            addFound(link,'internal-link');
           }
         }
         if(result.checks.some(x=>x.status!=='PASS')){
@@ -83,5 +87,5 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
   }
   const summary=summarize(results);
   const partial=results.some(p=>p.checks.some(c=>c.id==='SYS-001')||p.evidenceError);
-  return {version:'0.1.1',target,config,results,summary,partial,discovery:{method:'internal-links-bfs',discovered:found.size,scanned:visited.size,remaining:pending.length,capped:found.size>=500},limitations:['Chỉ quét URL công khai cùng origin; link nội bộ được kiểm tra khi được chọn vào phạm vi quét.','Chỉ quan sát hình ảnh trong viewport ban đầu, không đánh giá toàn bộ hình ảnh lazy-load.','Không tự gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
+  return {version:'0.1.1',target,config,results,summary,partial,discovery:{method:sitemap.parsed?'sitemap+internal-links':'internal-links-bfs',discovered:found.size,scanned:visited.size,remaining:pending.length,capped:discoveryCapped||sitemap.capped,sitemap:{files:sitemap.files,parsed:sitemap.parsed,urls:sitemap.urls.length,notes:sitemap.notes},sampledPages:[...visited].map(url=>({url,type:classifyPage(url),sources:[...sources.get(url)]}))},limitations:['Chỉ quét URL công khai cùng origin; sitemap XML có giới hạn, không theo redirect sitemap; phân loại trang theo URL và ưu tiên nhóm trang khác nhau. URL phát hiện không đồng nghĩa URL đã kiểm tra.','Chỉ quan sát hình ảnh trong viewport ban đầu, không đánh giá toàn bộ hình ảnh lazy-load.','Không tự gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
 }
