@@ -1,6 +1,7 @@
 import { discoverLinks, isExcluded, validateDiscoveryLimit } from './policy.mjs';
 
-const MAX_BYTES = 2 * 1024 * 1024, MAX_TOTAL_BYTES = 8 * 1024 * 1024, MAX_TOTAL_MS = 10000;
+const MAX_BYTES = 2 * 1024 * 1024, MAX_TOTAL_BYTES = 8 * 1024 * 1024, MAX_TOTAL_MS = 24000;
+const MAX_RETRIES = 2, FILE_TIMEOUT_MS = 6000;
 const MAX_XML_ENTRIES = 50000, BATCH_SIZE = 250;
 const fileBudget = limit => ({500:6,2000:12,5000:18,10000:24})[limit];
 const decodeXml = s => s.replace(/&(amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (all, v) => {
@@ -60,21 +61,44 @@ export async function discoverSitemaps(target, {fetcher=globalThis.fetch, allowH
   const limit=validateDiscoveryLimit(maxDiscoveryUrls), maxFiles=fileBudget(limit);
   const origin = new URL(target).origin;
   const queue = [`${origin}/sitemap.xml`], seen = new Set(), pages = new Set();
-  const notes = []; let files = 0, parsed = 0, capped = false, bytes=0; const reasons=new Set();
+  const notes = []; let files = 0, parsed = 0, capped = false, bytes=0, requests=0, retries=0; const reasons=new Set();
   const deadline = Date.now() + MAX_TOTAL_MS;
   while (queue.length && files < maxFiles && Date.now() < deadline && bytes < MAX_TOTAL_BYTES && pages.size < limit) {
     const url = queue.shift(); if (seen.has(url)) continue; seen.add(url); files++;
     try {
-      const signal = AbortSignal.timeout(Math.max(1, Math.min(4000, deadline-Date.now())));
-      const response = await fetcher(url, {method:'GET',redirect:'manual',signal,headers:{Accept:'application/xml,text/xml;q=0.9,*/*;q=0.1'}});
-      if (!response.ok) {
-        await response.body?.cancel(); notes.push({url,status:`HTTP ${response.status}`});
-        if (files===1 && response.status===404) queue.push(`${origin}/sitemap_index.xml`);
+      let sitemap, responseStatus, retryCount=0;
+      for(;;){
+        let transient=false;
+        try {
+          requests++;
+          const signal = AbortSignal.timeout(Math.max(1, Math.min(FILE_TIMEOUT_MS, deadline-Date.now())));
+          const response = await fetcher(url, {method:'GET',redirect:'manual',signal,headers:{Accept:'application/xml,text/xml;q=0.9,*/*;q=0.1'}});
+          responseStatus=response.status;
+          if (!response.ok) {
+            await response.body?.cancel();
+            transient=[502,503,504].includes(response.status);
+            if (!transient) break;
+          } else {
+            sitemap = parseSitemap(await readBounded(response,Math.min(MAX_BYTES,MAX_TOTAL_BYTES-bytes),n=>{bytes+=n;}));
+            break;
+          }
+        } catch(error) {
+          responseStatus=undefined;
+          if(error?.message==='size')throw error;
+          transient=true;
+        }
+        if(transient&&retryCount===0&&retries<MAX_RETRIES&&deadline-Date.now()>=1000&&bytes<MAX_TOTAL_BYTES){retryCount++;retries++;continue;}
+        if(responseStatus==null)throw Error('read-failed');
+        break;
+      }
+      if(responseStatus!=null&&(responseStatus<200||responseStatus>=300)){
+        notes.push({url,status:`HTTP ${responseStatus}`,retries:retryCount});
+        if(files===1&&responseStatus===404)queue.push(`${origin}/sitemap_index.xml`);
+        else {reasons.add('http-status');capped=true;}
         continue;
       }
-      const sitemap = parseSitemap(await readBounded(response,Math.min(MAX_BYTES,MAX_TOTAL_BYTES-bytes),n=>{bytes+=n;}));
-      if (!sitemap) {notes.push({url,status:'XML không hỗ trợ hoặc không hợp lệ'});reasons.add('invalid-xml');continue;}
-      parsed++; notes.push({url,status:sitemap.kind==='index'?'Sitemap index':'URL set'});
+      if (!sitemap) {notes.push({url,status:'XML không hỗ trợ hoặc không hợp lệ'});reasons.add('invalid-xml');capped=true;continue;}
+      parsed++; notes.push({url,status:sitemap.kind==='index'?'Sitemap index':'URL set',retries:retryCount});
       if (sitemap.locations.length > MAX_XML_ENTRIES) { capped=true;reasons.add('xml-entry-limit'); }
       if (sitemap.kind==='index') {
         for (const loc of sitemap.locations) {
@@ -94,10 +118,10 @@ export async function discoverSitemaps(target, {fetcher=globalThis.fetch, allowH
           if(pages.size>=limit){capped=true;reasons.add('url-limit');break;}
         }
       }
-    } catch (error) {notes.push({url,status:'Không đọc được trong giới hạn thời gian/kích thước'});reasons.add('read-failed');if(error?.message==='size'){capped=true;reasons.add('byte-limit');}if(Date.now()>=deadline){capped=true;reasons.add('time-limit');}}
+    } catch (error) {notes.push({url,status:'Không đọc được trong giới hạn thời gian/kích thước'});reasons.add('read-failed');capped=true;if(error?.message==='size'){capped=true;reasons.add('byte-limit');}if(Date.now()>=deadline){capped=true;reasons.add('time-limit');}}
   }
   if(queue.length){if(files>=maxFiles)reasons.add('sitemap-file-limit');if(Date.now()>=deadline)reasons.add('time-limit');if(bytes>=MAX_TOTAL_BYTES)reasons.add('byte-limit');if(pages.size>=limit)reasons.add('url-limit');}
-  return {urls:[...pages], files, parsed, capped:capped||queue.length>0, notes, limits:{urls:limit,files:maxFiles,bytes:MAX_TOTAL_BYTES,perFileBytes:MAX_BYTES,ms:MAX_TOTAL_MS,batchSize:BATCH_SIZE},bytes,remainingSitemaps:queue.length,reasons:[...reasons]};
+  return {urls:[...pages], files, parsed, requests, retries, capped:capped||queue.length>0, notes, limits:{urls:limit,files:maxFiles,bytes:MAX_TOTAL_BYTES,perFileBytes:MAX_BYTES,ms:MAX_TOTAL_MS,batchSize:BATCH_SIZE,retryLimit:MAX_RETRIES,fileTimeoutMs:FILE_TIMEOUT_MS,requestLimit:maxFiles+MAX_RETRIES},bytes,remainingSitemaps:queue.length,reasons:[...reasons]};
 }
 
 // URL heuristics, not a CMS schema or a guarantee of page content.

@@ -1,5 +1,7 @@
 import {discoverLinks,canRequest} from './policy.mjs';
 export const LINK_BUDGET=12;
+export const LINK_TIME_MS=24000;
+export const LINK_TIMEOUT_MS=4500;
 export const LINK_RULES={
  'LINK-002':{category:'Liên kết',title:'Kiểm tra HTTP của liên kết nội bộ',severity:'High',fix:'Sửa href, khôi phục trang đích hoặc chuyển hướng tới nội dung phù hợp. Với REVIEW, kiểm tra lại trước khi sửa.'},
 };
@@ -40,7 +42,7 @@ export function universalChecks(u, record, primary){
  return out;
 }
 // Same-origin only. GET with manual redirects, bounded globally, never submit forms.
-export async function probeLinks({links,target,base=target,fetcher=globalThis.fetch,cache=new Map(),budget={left:LINK_BUDGET},allowHttp=false,deadline=Date.now()+8000,concurrency=1,maxNew=LINK_BUDGET,maxRequests=LINK_BUDGET,retryTransient=false}){
+export async function probeLinks({links,target,base=target,fetcher=globalThis.fetch,cache=new Map(),budget={left:LINK_BUDGET},allowHttp=false,deadline=Date.now()+LINK_TIME_MS,concurrency=1,maxNew=LINK_BUDGET,maxRequests=LINK_BUDGET,retryTransient=false}){
  const candidates=discoverLinks(links.map(raw=>{try{return new URL(raw,base).href}catch{return raw}}),target,{allowHttp}).filter(x=>x!==base&&x!==target);
  const fresh=candidates.filter(url=>!cache.has(url)).slice(0,maxNew);let cursor=0,requests=0;
  async function probe(url){
@@ -49,14 +51,15 @@ export async function probeLinks({links,target,base=target,fetcher=globalThis.fe
    if(budget.left<=0||requests>=maxRequests||Date.now()>=deadline||!canRequest(current,'GET',target,[],true)){row.reason='Giới hạn request hoặc redirect';row.source='environment';break;}
    budget.left--;requests++;attempted=true;row.httpStatus=null;
    try{
-    const res=await fetcher(current,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(Math.max(1,Math.min(2500,deadline-Date.now()))),headers:{Accept:'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1'}});
+    const res=await fetcher(current,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(Math.max(1,Math.min(LINK_TIMEOUT_MS,deadline-Date.now()))),headers:{Accept:'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1'}});
     await res.body?.cancel();row.httpStatus=res.status;row.finalUrl=current;
     if([301,302,303,307,308].includes(res.status)){
      const loc=res.headers.get('location');if(!loc){row.reason='Redirect thiếu Location';break;}
      const next=new URL(loc,current).href;if(!canRequest(next,'GET',target,[],true)){row.reason='Redirect ngoài phạm vi';row.source='environment';break;}
      if(retryTransient&&(next===current||seen.has(next))){row.reason='Vòng lặp redirect';break;}seen.add(current);current=next;row.reason='Giới hạn redirect';continue;
     }
-    row.state=[404,410].includes(res.status)?'FAIL':res.status>=200&&res.status<300?'PASS':'REVIEW';row.reason=`HTTP ${res.status}`;delete row.source;break;
+    row.state=[404,410].includes(res.status)?'FAIL':res.status>=200&&res.status<300?'PASS':'REVIEW';row.reason=`HTTP ${res.status}`;delete row.source;
+    if(retryTransient&&[502,503,504].includes(res.status)&&!retried&&budget.left>0&&requests<maxRequests&&deadline-Date.now()>750){retried=true;hop--;continue;}break;
    }catch(e){row.reason='Không nhận được phản hồi trong giới hạn';row.source='environment';
     if(retryTransient&&!retried&&budget.left>0&&requests<maxRequests&&deadline-Date.now()>750){retried=true;hop--;continue;}break;}
   }
@@ -68,5 +71,5 @@ export async function probeLinks({links,target,base=target,fetcher=globalThis.fe
 }
 export function linkCheck(record,{rows,skipped,total}){
  const bad=rows.filter(x=>x.state!=='PASS');const status=bad.some(x=>x.state==='FAIL')?'FAIL':bad.length?'REVIEW':rows.length?'PASS':'SKIP';
- return record('LINK-002',status,`${rows.length}/${total} liên kết được kiểm tra; ${skipped} ngoài ngân sách; ${bad.length} bất thường`,'Liên kết được lấy mẫu trả về HTTP 2xx',{...(bad.length&&bad.every(x=>x.source==='environment')?{source:'environment'}:{}),elements:bad.slice(0,10).map(x=>({...x,fix:UNIVERSAL_RULES['LINK-002'].fix})),coverage:{checked:rows.length,total,skipped},auditedLinks:rows.map(x=>({url:x.url,state:x.state,httpStatus:x.httpStatus,reason:x.reason,source:x.source,retried:x.retried}))});
+ return record('LINK-002',status,`${rows.length}/${total} liên kết được kiểm tra; ${skipped} ngoài ngân sách; ${bad.length} bất thường`,'Liên kết được lấy mẫu trả về HTTP 2xx',{...(bad.length&&bad.every(x=>x.source==='environment')?{source:'environment'}:{}),elements:bad.slice(0,10).map(x=>({...x,fix:x.source==='environment'?'Kiểm tra lại trong phạm vi cho phép; không sửa href chỉ vì chưa nhận được phản hồi.':UNIVERSAL_RULES['LINK-002'].fix})),coverage:{checked:rows.length,total,skipped},auditedLinks:rows.map(x=>({url:x.url,state:x.state,httpStatus:x.httpStatus,reason:x.reason,source:x.source,retried:x.retried}))});
 }
