@@ -34,6 +34,15 @@ export function enrichRecommendation(c,e,base,environment=false){
  let cause=base.cause,action=base.action,code=base.code??templates[c.id],confidence='low';
  const css=e?.css;
  if(environment){confidence=e?.state==='Blocked'?'high':'medium';cause=e?.reason||base.cause;action=base.action;code=undefined;}
+ else if(c.id==='ERR-004'){
+  const error=String(e?.reason||c.actual||'');confidence='medium';code=undefined;
+  if(/ERR_BLOCKED_BY_ORB/i.test(error)){cause='Chromium chặn phản hồi theo cơ chế Opaque Response Blocking; chưa xác định nguyên nhân gốc.';action='Đối chiếu HTTP status, Content-Type và nội dung thực tế của tài nguyên; kiểm tra URL có trả HTML lỗi thay vì ảnh/SVG. Không tắt bảo mật trình duyệt.';}
+  else if(/ERR_NAME_NOT_RESOLVED|ERR_DNS/i.test(error)){cause='Trình duyệt ghi nhận lỗi phân giải tên miền.';action='Kiểm tra DNS của host tài nguyên, cấu hình tên miền và phân giải tại môi trường kiểm thử.';}
+  else if(/ERR_CERT|ERR_SSL|ERR_TLS/i.test(error)){cause='Trình duyệt ghi nhận lỗi TLS/chứng chỉ.';action='Kiểm tra chứng chỉ, chuỗi CA, tên miền và thời hạn; không bỏ qua xác thực TLS.';}
+  else if(/TIMED_OUT|TIMEOUT/i.test(error)){cause='Request vượt thời gian chờ quan sát.';action='Đo lại cùng điều kiện; kiểm tra kết nối, CDN và thời gian phản hồi trước khi kết luận.';}
+  else if(/ERR_BLOCKED_BY_CLIENT|ERR_BLOCKED_BY_ADMINISTRATOR/i.test(error)){cause='Request bị trình duyệt hoặc chính sách môi trường chặn.';action='Đối chiếu chính sách và phạm vi được phép; không nới quyền tùy ý.';}
+  else{confidence='low';cause='Request không hoàn thành; nguyên nhân mạng chưa được xác định.';}
+ }
  else if(c.id==='UI-002'&&css){const dx=Number(css.scrollWidth)-Number(css.clientWidth),dy=Number(css.scrollHeight)-Number(css.clientHeight);if(Number.isFinite(dx)&&Number.isFinite(dy)){add('Nội dung vượt vùng chứa',`${Math.max(0,dx)} px ngang / ${Math.max(0,dy)} px dọc`);confidence=dx>0||dy>0?'medium':'low';}if(css.textOverflow==='ellipsis'||(css.lineClamp&&css.lineClamp!=='none'&&css.lineClamp!=='0')){cause='Có dấu hiệu rút gọn nội dung bằng CSS; có thể là thiết kế chủ đích.';action='Đối chiếu thiết kế và thông tin cần hiển thị. Chỉ sửa khi nội dung thiết yếu bị mất.';code=undefined;}add('CSS',JSON.stringify(css));}
  else if(c.id==='UI-003'&&e?.obstruction){confidence='medium';add('Phần tử che',JSON.stringify(e.obstruction));cause='Hit-test ghi nhận phần tử khác tại điểm kiểm tra; chưa xác nhận mọi cách tương tác bị chặn.';action='Đối chiếu selector, stacking context và vùng cuộn. Không tắt pointer-events của điều khiển cần tương tác.';code=undefined;}
  else if(c.id==='PERF-001'){const n=Number(String(c.actual).match(/^(\d+) ms$/)?.[1]);if(Number.isFinite(n)){add('Vượt ngưỡng nội bộ',`${Math.max(0,n-3000)} ms`);confidence='medium';cause='Thời gian DOMContentLoaded vượt ngưỡng trong một lần đo; chưa xác định nút thắt.';}code=undefined;}

@@ -1,0 +1,5 @@
+const cell=x=>String(x??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('|','\\|').replace(/[\r\n]+/g,' ');
+export function retestMarkdown(run,{leader=false}={}){
+ const r=run.result.retest;const lines=['# '+(leader?'Báo cáo kiểm thử lại — Leader':'Báo cáo kiểm thử lại theo đối tượng'),'',`Dự án: ${cell(run.project)}`,`Lượt gốc: ${cell(r.sourceRunId)}`,`Lượt kiểm thử lại: ${cell(run.id)}`,'','Chỉ áp dụng cho các đối tượng đã chọn; không phải điểm chất lượng toàn website.','','| Quy tắc | Kết quả | Số đối tượng có bản ghi / dự kiến |','|---|---|---|',...r.outcomes.map(x=>`| ${cell(x.id)} | ${cell(x.outcome)} | ${x.tested}/${x.expected} |`)];
+ if(!leader){lines.push('','## Bằng chứng trước và sau','','| Quy tắc | URL / thiết bị | Đối tượng | Trước | Sau | Ảnh trước / sau |','|---|---|---|---|---|---|',...r.rows.map(x=>`| ${cell(x.id)} | ${cell(x.url)} / ${cell(x.device)} | ${cell(x.selector||x.resource||'Trang')} | ${cell(x.before.status)}: ${cell(x.before.actual)} | ${cell(x.status)}: ${cell(x.actual)} | ${cell(x.before.screenshot)} / ${cell(x.after.screenshot)} |`));}return lines.join('\n')+'\n';
+}
