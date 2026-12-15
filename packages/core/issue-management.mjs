@@ -42,7 +42,7 @@ export function groupIssues(results=[]){
    let g=groups.get(key);if(!g){g={key,id:c.id,title:c.title,category,target,status,severity:c.severity,environment,occurrences:[],recommendation:recommendation(c,e)};groups.set(key,g);}
    if(statusRank[status]<statusRank[g.status]){g.status=status;g.recommendation=recommendation(c,e);}
    const occurrence=g.occurrences.find(o=>o.url===url&&o.device===device&&o.status===status);
-   if(occurrence){if(e)occurrence.elements.push(e);}else g.occurrences.push({...c,url,device,status,category,source:environment?'environment':c.source,rawActual:c.actual,actual:c.id==='LINK-002'&&e?`${e.url} · ${e.httpStatus==null?'Không có HTTP status':'HTTP '+e.httpStatus} · ${e.reason||e.state}`:c.actual,elements:e?[e]:[],evidenceError:p.evidenceError});
+   if(occurrence){if(e)occurrence.elements.push(e);}else g.occurrences.push({...c,url,device,status,category,source:environment?'environment':c.source,rawActual:c.actual,actual:c.id==='LINK-002'&&e?`${e.url} · ${e.httpStatus==null?'Không có HTTP status':'HTTP '+e.httpStatus} · ${e.reason||e.state}`:c.actual,elements:e?[e]:[],evidenceError:c.evidenceError||p.evidenceError});
   }
  }
  return [...groups.values()].map(g=>({...g,pages:new Set(g.occurrences.map(x=>x.url)).size,devices:[...new Set(g.occurrences.map(x=>x.device))],elementCount:g.occurrences.reduce((n,x)=>n+x.elements.length,0)})).sort((a,b)=>statusRank[a.status]-statusRank[b.status]||Number(a.environment)-Number(b.environment)||(rank[a.severity]??9)-(rank[b.severity]??9)||a.key.localeCompare(b.key));
@@ -60,7 +60,8 @@ export function compareIssueGroups(previous,current){
  const checks=current.results.flatMap(p=>p.checks||[]);
  const rows=old.map(g=>{const match=newKeys.get(g.key);if(match)return {key:g.key,id:g.id,target:g.target,outcome:match.status==='FAIL'?'persisting':'review'};
  let confirmed=false;
- if(g.id==='LINK-002')confirmed=checks.some(c=>c.id==='LINK-002'&&c.auditedLinks?.some(a=>a.url===g.target&&a.state==='PASS'));
+ if(g.occurrences.some(o=>o.advanced))confirmed=false;
+ else if(g.id==='LINK-002')confirmed=checks.some(c=>c.id==='LINK-002'&&c.auditedLinks?.some(a=>a.url===g.target&&a.state==='PASS'));
  else if(g.occurrences.every(o=>!o.elements.length))confirmed=g.occurrences.every(o=>checks.some(c=>c.id===o.id&&c.url===o.url&&c.device===o.device&&c.status==='PASS'));
  return {key:g.key,id:g.id,target:g.target,outcome:confirmed?'verified_pass':'unconfirmed'};});
  for(const g of next)if(!old.some(o=>o.key===g.key))rows.push({key:g.key,id:g.id,target:g.target,outcome:g.status==='FAIL'?'new_failure':'new_review'});

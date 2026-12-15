@@ -1,3 +1,4 @@
+import {runAdvanced,ADVANCED_LIMITS} from './advanced-browser.mjs';
 import {qualityMetrics} from './issue-management.mjs';
 import {classifyWithDom,probeLinks,linkCheck,LINK_BUDGET,LINK_TIME_MS} from './universal.mjs';
 import { VIEWPORTS, discoverLinks, canRequest, validateDiscoveryLimit } from './policy.mjs';
@@ -63,15 +64,17 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
       const blockedRequests=new WeakSet(), blockedUrls=new Set(), network=new Map();
       const add=(key,val)=>{if(logs[key].length<10&&!logs[key].includes(val))logs[key].push(val)};
       const note=(req,fields)=>{const url=req.url();if(network.has(url)||network.size<2000)network.set(url,{url,resourceType:req.resourceType(),...network.get(url),...fields});};
-      let context,page;
+      let context,page,advancedPhase=false,wsGuard=false;
       try{
         context=await browser.newContext({viewport:VIEWPORTS[device],serviceWorkers:'block',acceptDownloads:false});
+        if(config.advanced===true&&typeof context.routeWebSocket==='function'){try{await context.routeWebSocket('**/*',ws=>ws.close());wsGuard=true;}catch{}}
         await context.route('**/*',async route=>{
+          if(advancedPhase)return route.abort('blockedbyclient');
           const req=route.request();const nav=req.isNavigationRequest();
           if(!canRequest(req.url(),req.method(),target,assetHosts,nav)){blockedRequests.add(req);blockedUrls.add(req.url());note(req,{state:'Blocked',reason:'Chính sách kiểm thử'});add('blocked',truncate(req.url()));return route.abort('blockedbyclient');}
           return fixtureHandler ? fixtureHandler(route) : route.continue();
         });
-        // No form submissions, arbitrary clicks, or authenticated sessions.
+        // Public unauthenticated context; the opt-in advanced phase is isolated from network.
         page=await context.newPage();
         page.on('pageerror',e=>add('errors',truncate(e.message)));
         page.on('response',res=>{const req=res.request();note(req,{status:res.status(),state:'Response'});if(res.status()>=400&&req.resourceType()!=='document')add('http',`${res.status()} ${truncate(res.url())}`)});
@@ -104,6 +107,12 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
           try {result.screenshot=await saveScreenshot(await page.screenshot({timeout:7000,scale:'css'}),{url,device,index:results.length});}
           catch(e){result.evidenceError=safeError(e);}
         }
+        if(config.advanced===true&&status>=200&&status<300){
+          advancedPhase=true;let offline=false;try{await context.setOffline(true);offline=true;}catch{}
+          // Do not open popups during advanced testing.
+          context.on('page',p=>{if(p!==page)p.close().catch(()=>{});});
+          let seq=0;try{const advanced=await runAdvanced({page,device,target,canRequest,record,allowActions:offline&&wsGuard,capture:async(id,timeout)=>saveScreenshot(await page.screenshot({timeout,scale:'css'}),{url,device,index:10000+results.length*100+(seq++)})});result.advanced={actions:advanced.actions,limits:ADVANCED_LIMITS,networkIsolated:offline&&wsGuard};result.checks.push(...advanced.checks.map(c=>({...c,advanced:true})));}catch(e){result.checks.push({...record('SYS-001','REVIEW','Advanced: '+safeError(e),'Hoàn thành kiểm thử nâng cao'),advanced:true});}
+        }
       }catch(e){
         result.checks.push(record('SYS-001','REVIEW',safeError(e),'Hoàn thành lượt kiểm tra'));
         if(page&&canRequest(page.url(),'GET',target,assetHosts,true)){try{result.screenshot=await saveScreenshot(await page.screenshot({timeout:3000}),{url,device,index:results.length});}catch(err){result.evidenceError=safeError(err);}}
@@ -111,12 +120,12 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
         if(context)await context.close().catch(()=>{});
       }
       result.elapsedMs=Date.now()-start;
-      result.checks=result.checks.map(c=>({...c,url,device,screenshot:result.screenshot,viewport:result.viewport}));results.push(result);
+      result.checks=result.checks.map(c=>({...c,url,device,screenshot:c.advanced?c.screenshot??null:result.screenshot,viewport:c.advanced?c.viewport??result.viewport:result.viewport}));results.push(result);
       await onProgress({pages:visited.size,visits:results.length,discovered:found.size});
     }
   }
   const summary=summarize(results);
-  const partial=results.some(p=>p.checks.some(c=>c.id==='SYS-001')||p.evidenceError);
-  const output={version:'0.2.0',target,config:{...config,maxDiscoveryUrls},results,summary,partial,linkAudit:{requestLimit:LINK_BUDGET,requests:LINK_BUDGET-linkBudget.left,unique:linkCache.size,httpResponses:[...linkCache.values()].filter(x=>x.httpStatus!=null).length,unanswered:[...linkCache.values()].filter(x=>x.httpStatus==null).length,retried:[...linkCache.values()].filter(x=>x.retried).length,checkedOccurrences:linkChecked,skippedOccurrences:linkSkipped},discovery:{method:sitemap.parsed?'sitemap+internal-links':'internal-links-bfs',discovered:found.size,scanned:visited.size,maxUrls:maxDiscoveryUrls,remaining:pending.length,capped:discoveryCapped||sitemap.capped,sitemap:{files:sitemap.files,parsed:sitemap.parsed,requests:sitemap.requests,retries:sitemap.retries,urls:sitemap.urls.length,notes:sitemap.notes,limits:sitemap.limits,bytes:sitemap.bytes,remainingSitemaps:sitemap.remainingSitemaps,reasons:sitemap.reasons},sampledPages:[...visited].map(url=>({url,type:classifications.get(url)?.type||classifyPage(url),classification:classifications.get(url),sources:[...sources.get(url)]}))},limitations:['Chỉ quét URL công khai cùng origin; sitemap XML đọc theo batch trong một lượt có giới hạn URL, số file, dung lượng và thời gian; không theo redirect sitemap; thử lại có giới hạn; phân loại theo URL và gợi ý structured data, ưu tiên nhóm trang khác nhau. URL phát hiện không đồng nghĩa URL đã kiểm tra.','Chỉ quan sát hình ảnh trong viewport ban đầu, không đánh giá toàn bộ hình ảnh lazy-load.','Kiểm tra form, fragment, clipping và tên truy cập bằng heuristic; không click hoặc gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Kiểm tra HTTP liên kết nội bộ bằng GET có giới hạn 12 request/lượt (gồm retry/redirect), tối đa 3 đồng thời và ngân sách thời gian 24 giây, không theo redirect ngoài origin; không kiểm tra toàn bộ liên kết, không xác nhận soft-404.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW và SKIP không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
+  const partial=results.some(p=>p.checks.some(c=>c.id==='SYS-001'||c.evidenceError)||p.evidenceError);
+  const output={version:'0.3.0-dev.1',target,config:{...config,maxDiscoveryUrls},results,summary,partial,linkAudit:{requestLimit:LINK_BUDGET,requests:LINK_BUDGET-linkBudget.left,unique:linkCache.size,httpResponses:[...linkCache.values()].filter(x=>x.httpStatus!=null).length,unanswered:[...linkCache.values()].filter(x=>x.httpStatus==null).length,retried:[...linkCache.values()].filter(x=>x.retried).length,checkedOccurrences:linkChecked,skippedOccurrences:linkSkipped},discovery:{method:sitemap.parsed?'sitemap+internal-links':'internal-links-bfs',discovered:found.size,scanned:visited.size,maxUrls:maxDiscoveryUrls,remaining:pending.length,capped:discoveryCapped||sitemap.capped,sitemap:{files:sitemap.files,parsed:sitemap.parsed,requests:sitemap.requests,retries:sitemap.retries,urls:sitemap.urls.length,notes:sitemap.notes,limits:sitemap.limits,bytes:sitemap.bytes,remainingSitemaps:sitemap.remainingSitemaps,reasons:sitemap.reasons},sampledPages:[...visited].map(url=>({url,type:classifications.get(url)?.type||classifyPage(url),classification:classifications.get(url),sources:[...sources.get(url)]}))},limitations:['Chỉ quét URL công khai cùng origin; sitemap XML đọc theo batch trong một lượt có giới hạn URL, số file, dung lượng và thời gian; không theo redirect sitemap; thử lại có giới hạn; phân loại theo URL và gợi ý structured data, ưu tiên nhóm trang khác nhau. URL phát hiện không đồng nghĩa URL đã kiểm tra.','Kiểm tra ảnh ở viewport ban đầu; chế độ nâng cao lấy mẫu cuộn/breakpoint, không đánh giá toàn bộ ảnh lazy-load.',config.advanced?'Kiểm thử nâng cao lấy mẫu giới hạn: CTA trial (không click thật), form native validity (không nhập/gửi), menu/carousel có ngữ nghĩa rõ ràng trong chế độ cô lập mạng, animation/hover và 3 vị trí cuộn tại breakpoint bổ sung. Không kiểm thử nghiệp vụ, CMS, chuyển locale hoặc toàn bộ hành vi.':'Kiểm tra form, fragment, clipping và tên truy cập bằng heuristic; không click hoặc gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Kiểm tra HTTP liên kết nội bộ bằng GET có giới hạn 12 request/lượt (gồm retry/redirect), tối đa 3 đồng thời và ngân sách thời gian 24 giây, không theo redirect ngoài origin; không kiểm tra toàn bộ liên kết, không xác nhận soft-404.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW và SKIP không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
   output.summary.quality=qualityMetrics(output);return output;
 }

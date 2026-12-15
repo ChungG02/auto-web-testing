@@ -21,7 +21,7 @@ app.use('*',async(c,next)=>{
   }
   await next();
 });
-app.get('/api/health',c=>c.json({ok:true,version:'0.2.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'0.3.0-dev.1',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 app.get('/api/runs',async c=>{
   const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,config_json,json_extract(result_json,\'$.version\') AS version,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
   return c.json(results.map(r=>({...r,summary:r.summary?JSON.parse(r.summary):null,config:JSON.parse(r.config_json),config_json:undefined})));
@@ -70,7 +70,7 @@ app.post('/api/runs/:id/knowledge',async c=>{
 });
 app.get('/api/runs/:id/evidence/:file',async c=>{
   const r=await getRun(c.env.DB,c.req.param('id'));const file=c.req.param('file');if(!r?.result||!/^\d+-[a-z]+\.png$/.test(file))return c.notFound();
-  const key=r.result.results.find(p=>p.screenshot?.endsWith('/'+file))?.screenshot;if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
+  const key=r.result.results.flatMap(p=>[p.screenshot,...(p.checks||[]).map(c=>c.screenshot)]).find(k=>k?.endsWith('/'+file));if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
   const obj=await c.env.EVIDENCE.get(key);if(!obj)return c.notFound();return new Response(obj.body,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 });
 app.all('/api/*',c=>c.json({error:'API không tồn tại.'},404));
