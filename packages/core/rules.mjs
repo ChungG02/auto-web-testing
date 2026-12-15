@@ -1,5 +1,7 @@
+import {UNIVERSAL_RULES,universalChecks} from './universal.mjs';
 // Rules are deterministic and intentionally bounded. REVIEW is never counted as PASS.
 export const RULES={
+ ...UNIVERSAL_RULES,
  'LINK-001':{category:'Liên kết',title:'Trang không trả về HTTP thành công',severity:'High',fix:'Kiểm tra route, trạng thái deploy, redirect hoặc nội dung bị xóa. Sửa đường dẫn hoặc cấu hình chuyển hướng đúng đích.'},
  'SEO-001':{category:'SEO',title:'Thiếu tiêu đề trang',severity:'Medium',fix:'Bổ sung thẻ <title> riêng, mô tả đúng nội dung của trang.'},
  'SEO-002':{category:'SEO',title:'Thiếu meta description',severity:'Medium',fix:'Bổ sung meta description trong layout hoặc trường SEO của CMS.'},
@@ -11,9 +13,9 @@ export const RULES={
  'ERR-001':{category:'Độ ổn định',title:'JavaScript phát sinh lỗi chưa xử lý',severity:'Medium',fix:'Kiểm tra stack/message, dữ liệu đầu vào và xử lý exception. Xác định mức ảnh hưởng đến tính năng.'},
  'ERR-002':{category:'Độ ổn định',title:'Tài nguyên trả về HTTP 4xx/5xx',severity:'Medium',fix:'Kiểm tra URL tài nguyên, cấu hình CDN/API và response HTTP. Đối chiếu xem lỗi có ảnh hưởng người dùng.'},
  'ERR-004':{category:'Độ ổn định',title:'Request thất bại ở tầng mạng',severity:'Medium',fix:'Kiểm tra kết nối, DNS, TLS hoặc timeout của tài nguyên; chạy lại để xác nhận.'},
- 'ERR-003':{category:'Độ ổn định',title:'Request bị giới hạn bởi cấu hình kiểm thử',severity:'Low',fix:'Xác minh domain tài nguyên thuộc dự án, bổ sung host tin cậy nếu cần. Không nới quyền cho domain tùy ý.'},
+ 'ERR-003':{category:'Môi trường kiểm thử',title:'Request bị giới hạn bởi cấu hình kiểm thử',severity:'Low',fix:'Xác minh domain tài nguyên thuộc dự án, bổ sung host tin cậy nếu cần. Không nới quyền cho domain tùy ý.'},
  'PERF-001':{category:'Hiệu năng',title:'DOMContentLoaded vượt ngưỡng tham khảo',severity:'Medium',fix:'Đối chiếu nhiều lần đo; kiểm tra tài nguyên chặn render, script và thời gian phản hồi. Đây không phải điểm Lighthouse.'},
- 'SYS-001':{category:'Môi trường',title:'Không hoàn thành lượt kiểm tra',severity:'Medium',fix:'Kiểm tra kết nối, timeout, redirect, quyền truy cập và giới hạn Browser Run; chạy lại trước khi kết luận.'}
+ 'SYS-001':{category:'Môi trường kiểm thử',title:'Không hoàn thành lượt kiểm tra',severity:'Medium',fix:'Kiểm tra kết nối, timeout, redirect, quyền truy cập và giới hạn Browser Run; chạy lại trước khi kết luận.'}
 };
 export function record(id,status,actual,expected,extra={}) {
   const r=RULES[id]; if(!r)throw Error('Unknown rule');
@@ -38,7 +40,8 @@ export function evaluateSnapshot(s, logs, {desktopOnly=false}={}) {
   const imageDetails=[...s.broken,...(s.pendingDetails||[])].slice(0,10).map(imageDetail);
   const imageFail=s.broken.some(i=>!isBlocked(i.src)&&!['Blocked','Timeout','Network failed'].includes(logs.resourceByUrl?.get(i.src)?.state));
   const imgStatus=imageFail?'FAIL':s.broken.length||s.pendingImages?'REVIEW':'PASS';
-  out.push(record('UI-001',imgStatus,s.broken.length||s.pendingImages?`${s.broken.length} ảnh không giải mã/tải được; ${s.pendingImages} ảnh chưa tải xong`:'Không phát hiện ảnh lỗi trong viewport','Ảnh trong viewport tải thành công',{title:imgStatus==='REVIEW'?'Hình ảnh trong viewport cần đánh giá':RULES['UI-001'].title,selector:imageDetails[0]?.selector,elements:imageDetails,fix:imageDetails.length?'Đối chiếu trạng thái từng ảnh bên dưới và áp dụng hướng xử lý tương ứng.':RULES['UI-001'].fix}));
+  const imageEnvironment=imgStatus==='REVIEW'&&imageDetails.length>0&&imageDetails.length===s.broken.length+s.pendingImages&&imageDetails.every(i=>i.state==='Blocked');
+  out.push(record('UI-001',imgStatus,s.broken.length||s.pendingImages?`${s.broken.length} ảnh không giải mã/tải được; ${s.pendingImages} ảnh chưa tải xong`:'Không phát hiện ảnh lỗi trong viewport','Ảnh trong viewport tải thành công',{title:imgStatus==='REVIEW'?'Hình ảnh trong viewport cần đánh giá':RULES['UI-001'].title,selector:imageDetails[0]?.selector,elements:imageDetails,...(imageEnvironment?{source:'environment',category:'Môi trường kiểm thử'}:{}),fix:imageDetails.length?'Đối chiếu trạng thái từng ảnh bên dưới và áp dụng hướng xử lý tương ứng.':RULES['UI-001'].fix}));
   check('RES-001',s.overflow>2,`Vượt ${s.overflow} px${s.offenders.length?' | '+s.offenders.join(', '):''}`,'Không tràn chiều ngang trang quá 2 px',{selector:s.offenders[0],elements:(s.offenderDetails||[]).map(i=>({kind:'element',selector:compact(i.selector),box:i.box,state:'Overflow',fix:RULES['RES-001'].fix}))});
   check('A11Y-001',s.missingAlt.length>0,s.missingAlt.length?s.missingAlt.join('\n'):'Không phát hiện ảnh thiếu alt trong viewport','Ảnh có thuộc tính alt',{selector:s.missingAlt[0],elements:(s.altDetails||[]).map(i=>({...imageDetail(i),state:'Missing alt',fix:RULES['A11Y-001'].fix}))});
   check('ERR-001',logs.errors.length>0,logs.errors.join('\n')||'Không ghi nhận pageerror trong cửa sổ quan sát','Không phát sinh pageerror');
@@ -47,7 +50,13 @@ export function evaluateSnapshot(s, logs, {desktopOnly=false}={}) {
   if(blocked.length)out.push(record('ERR-003','REVIEW',blocked.join('\n'),'Tài nguyên cần thiết được phép tải',{elements:resourceDetails(n=>n.state==='Blocked',RULES['ERR-003'].fix),source:'environment'}));
   if(logs.failed.length)out.push(record('ERR-004','REVIEW',logs.failed.join('\n'),'Không có request thất bại ở tầng mạng',{elements:resourceDetails(n=>['Timeout','Network failed'].includes(n.state),RULES['ERR-004'].fix)}));
   out.push(record('PERF-001',s.dcl==null||s.dcl>3000?'REVIEW':'PASS',s.dcl==null?'Không đo được':`${s.dcl} ms`,'DOMContentLoaded ≤ 3000 ms (ngưỡng nội bộ)'));
-  return out;
+  return [...out,...universalChecks(s.universal,record,desktopOnly)];
+}
+export const isEnvironmentIssue=c=>c.source==='environment'||['ERR-003','SYS-001'].includes(c.id);
+export const issueCategory=c=>isEnvironmentIssue(c)?'Môi trường kiểm thử':c.category;
+export function issueBreakdown(checks){
+ const issues=checks.filter(c=>c.status==='FAIL'||c.status==='REVIEW');
+ return {websiteFailures:issues.filter(c=>c.status==='FAIL'&&!isEnvironmentIssue(c)).length,websiteReviews:issues.filter(c=>c.status==='REVIEW'&&!isEnvironmentIssue(c)).length,environment:issues.filter(isEnvironmentIssue).length};
 }
 export const issueKey=(r)=>JSON.stringify([r.id,r.url,r.device]);
 export function summarize(results) {
@@ -56,12 +65,13 @@ export function summarize(results) {
   const n=counts.PASS+counts.FAIL;
   const issues=checks.filter(x=>x.status==='FAIL'||x.status==='REVIEW');
   const categories={}, severity={Critical:0,High:0,Medium:0,Low:0};
-  for(const i of issues){categories[i.category]=(categories[i.category]||0)+1;if(i.status==='FAIL')severity[i.severity]++;}
-  return {counts,score:n?Math.round(counts.PASS/n*100):null,issues:issues.length,categories,severity,pages:new Set(results.map(x=>x.url)).size,visits:results.length};
+  for(const i of issues){categories[issueCategory(i)]=(categories[issueCategory(i)]||0)+1;if(i.status==='FAIL')severity[i.severity]++;}
+  return {counts,...issueBreakdown(checks),score:n?Math.round(counts.PASS/n*100):null,issues:issues.length,categories,severity,pages:new Set(results.map(x=>x.url)).size,visits:results.length};
 }
 export function compareRuns(previous,current){
   const old=previous.results.flatMap(p=>p.checks).filter(x=>x.status==='FAIL');
   const newChecks=new Map(current.results.flatMap(p=>p.checks).map(x=>[issueKey(x),x]));
   const oldKeys=new Set(old.map(issueKey));
-  return {fixed:old.filter(x=>newChecks.get(issueKey(x))?.status==='PASS').map(issueKey),persisting:old.filter(x=>newChecks.get(issueKey(x))?.status==='FAIL').map(issueKey),unconfirmed:old.filter(x=>!['PASS','FAIL'].includes(newChecks.get(issueKey(x))?.status)).map(issueKey),newFailures:[...newChecks.values()].filter(x=>x.status==='FAIL'&&!oldKeys.has(issueKey(x))).map(issueKey)};
+  const outcome=x=>{const c=newChecks.get(issueKey(x));if(x.id!=='LINK-002')return c?.status;const oldBad=(x.auditedLinks||[]).filter(a=>a.state==='FAIL');if(!oldBad.length)return undefined;const now=new Map((c?.auditedLinks||[]).map(a=>[a.url,a.state]));if(oldBad.some(a=>now.get(a.url)==='FAIL'))return 'FAIL';return oldBad.every(a=>now.get(a.url)==='PASS')?'PASS':undefined;};
+  return {fixed:old.filter(x=>outcome(x)==='PASS').map(issueKey),persisting:old.filter(x=>outcome(x)==='FAIL').map(issueKey),unconfirmed:old.filter(x=>!['PASS','FAIL'].includes(outcome(x))).map(issueKey),newFailures:[...newChecks.values()].filter(x=>x.status==='FAIL'&&!oldKeys.has(issueKey(x))).map(issueKey)};
 }

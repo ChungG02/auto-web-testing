@@ -28,3 +28,6 @@ playwright-report/
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Wrangler build output
+.worker-build/

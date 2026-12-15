@@ -1,9 +1,12 @@
 import { Hono } from 'hono';
 import { launch } from '@cloudflare/playwright';
-import { validateTarget, splitHosts, scanConfig } from '../packages/core/policy.mjs';
+import { validateTarget, splitHosts, scanConfig, DISCOVERY_LIMITS, DEFAULT_DISCOVERY_LIMIT } from '../packages/core/policy.mjs';
 import { runScan } from '../packages/core/engine.mjs';
 import { compareRuns } from '../packages/core/rules.mjs';
+import {groupIssues,WORKFLOW_STATES,compareIssueGroups} from '../packages/core/issue-management.mjs';
 import { markdownReport } from '../packages/core/report.mjs';
+import {leaderMarkdown,developerMarkdown,leaderHtml} from '../packages/core/release-report.mjs';
+import {validateKnowledge,knowledgeMarkdown} from '../packages/core/knowledge.mjs';
 const app=new Hono();
 const now=()=>new Date().toISOString();
 const safeId=id=>/^[0-9a-f-]{36}$/.test(id||'');
@@ -18,10 +21,10 @@ app.use('*',async(c,next)=>{
   }
   await next();
 });
-app.get('/api/health',c=>c.json({ok:true,version:'0.1.1',allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'0.2.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 app.get('/api/runs',async c=>{
-  const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
-  return c.json(results.map(r=>({...r,summary:r.summary?JSON.parse(r.summary):null})));
+  const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,config_json,json_extract(result_json,\'$.version\') AS version,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
+  return c.json(results.map(r=>({...r,summary:r.summary?JSON.parse(r.summary):null,config:JSON.parse(r.config_json),config_json:undefined})));
 });
 async function getRun(db,id){if(!safeId(id))return null;const r=await db.prepare('SELECT * FROM runs WHERE id=?').bind(id).first();return r?{...r,config:JSON.parse(r.config_json),result:r.result_json?JSON.parse(r.result_json):null,config_json:undefined,result_json:undefined,attempt_token:undefined}:null;}
 app.get('/api/runs/:id',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));return r?c.json(r):c.json({error:'Không tìm thấy lần kiểm thử.'},404)});
@@ -38,7 +41,33 @@ async function createRun(c,input,previous=null){
 }
 app.post('/api/runs',async c=>{let input;try{const body=await c.req.text();if(body.length>8192)return c.json({error:'Body quá lớn.'},413);input=JSON.parse(body);if(!input||typeof input!=='object'||Array.isArray(input))throw Error();}catch{return c.json({error:'JSON không hợp lệ.'},400)}return createRun(c,input)});
 app.post('/api/runs/:id/retest',async c=>{const old=await getRun(c.env.DB,c.req.param('id'));if(!old)return c.json({error:'Không tìm thấy.'},404);if(['queued','running'].includes(old.status))return c.json({error:'Lần kiểm thử chưa kết thúc.'},409);return createRun(c,{url:old.target_url,project:old.project,...old.config},old.id)});
+app.get('/api/runs/:id/workflow',async c=>{
+  const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);
+  const {results}=await c.env.DB.prepare('SELECT group_key,state,note,updated_at FROM issue_workflow WHERE run_id=?').bind(r.id).all();
+  return c.json(results);
+});
+app.post('/api/runs/:id/workflow',async c=>{
+  const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);
+  let input;try{const raw=await c.req.text();if(raw.length>16384)return c.json({error:'Body quá lớn.'},413);input=JSON.parse(raw);}catch{return c.json({error:'JSON không hợp lệ.'},400);}
+  if(!input||typeof input.key!=='string'||input.key.length>8192||!WORKFLOW_STATES.includes(input.state)||typeof input.note!=='string'||input.note.length>1000)return c.json({error:'Trạng thái hoặc ghi chú không hợp lệ.'},400);
+  if(!groupIssues(r.result.results).some(g=>g.key===input.key))return c.json({error:'Không tìm thấy nhóm vấn đề.'},404);
+  const updated_at=now();await c.env.DB.prepare('INSERT INTO issue_workflow(run_id,group_key,state,note,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(run_id,group_key) DO UPDATE SET state=excluded.state,note=excluded.note,updated_at=excluded.updated_at').bind(r.id,input.key,input.state,input.note.trim(),updated_at).run();
+  return c.json({group_key:input.key,state:input.state,note:input.note.trim(),updated_at});
+});
 app.get('/api/runs/:id/report.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return new Response(markdownReport(r),{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="awt-${r.id}.md"`,'Cache-Control':'private, no-store'}})});
+const mdResponse=(body,name)=>new Response(body,{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${name}"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+app.get('/api/runs/:id/leader.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return mdResponse(leaderMarkdown(r),`awt-${r.id}-leader.md`)});
+app.get('/api/runs/:id/developer.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);const {results}=await c.env.DB.prepare('SELECT group_key,state,note FROM issue_workflow WHERE run_id=?').bind(r.id).all();return mdResponse(developerMarkdown(r,results),`awt-${r.id}-developer.md`)});
+app.get('/api/runs/:id/leader.html',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);return new Response(leaderHtml(r),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}})});
+app.get('/api/knowledge',async c=>{const {results}=await c.env.DB.prepare('SELECT * FROM knowledge_base ORDER BY updated_at DESC LIMIT 100').all();return c.json(results)});
+app.get('/api/knowledge/:id/report.md',async c=>{const id=c.req.param('id');if(!safeId(id))return c.notFound();const row=await c.env.DB.prepare('SELECT * FROM knowledge_base WHERE id=?').bind(id).first();return row?mdResponse(knowledgeMarkdown(row),`AWT-KB-${id}.md`):c.notFound()});
+app.post('/api/runs/:id/knowledge',async c=>{
+ const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);
+ let input;try{const body=await c.req.text();if(body.length>24576)return c.json({error:'Body quá lớn.'},413);input=validateKnowledge(JSON.parse(body));}catch(e){return c.json({error:e.message||'Dữ liệu không hợp lệ.'},400);}
+ const g=groupIssues(r.result.results).find(g=>g.key===input.key);if(!g)return c.json({error:'Không tìm thấy nhóm vấn đề.'},404);
+ const t=now();await c.env.DB.prepare('INSERT INTO knowledge_base(id,run_id,group_key,project,issue_id,target,observed_status,state,cause,resolution,regression,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,group_key) DO UPDATE SET state=excluded.state,cause=excluded.cause,resolution=excluded.resolution,regression=excluded.regression,updated_at=excluded.updated_at').bind(crypto.randomUUID(),r.id,g.key,r.project,g.id,g.target,g.status,input.state,input.cause,input.resolution,input.regression,t,t).run();
+ return c.json(await c.env.DB.prepare('SELECT * FROM knowledge_base WHERE run_id=? AND group_key=?').bind(r.id,g.key).first());
+});
 app.get('/api/runs/:id/evidence/:file',async c=>{
   const r=await getRun(c.env.DB,c.req.param('id'));const file=c.req.param('file');if(!r?.result||!/^\d+-[a-z]+\.png$/.test(file))return c.notFound();
   const key=r.result.results.find(p=>p.screenshot?.endsWith('/'+file))?.screenshot;if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
@@ -56,7 +85,7 @@ async function consumeRun(env,id,attempts){
   try{
     browser=await launch(env.BROWSER);
     const result=await runScan({browser,target,config:r.config,assetHosts:splitHosts(env.ASSET_HOSTS),saveScreenshot:async(buf,meta)=>{const key=`runs/${id}/${token}/${meta.index}-${meta.device}.png`;await env.EVIDENCE.put(key,buf,{httpMetadata:{contentType:'image/png'}});return key;},onProgress:async()=>{await env.DB.prepare('UPDATE runs SET updated_at=? WHERE id=? AND attempt_token=?').bind(now(),id,token).run();}});
-    if(r.previous_id){const old=await getRun(env.DB,r.previous_id);if(old?.result)result.comparison=compareRuns(old.result,result);}
+    if(r.previous_id){const old=await getRun(env.DB,r.previous_id);if(old?.result){result.comparison=compareRuns(old.result,result);result.groupComparison=compareIssueGroups(old.result,result);}}
     await env.DB.prepare('UPDATE runs SET status=?,result_json=?,updated_at=?,error=NULL WHERE id=? AND attempt_token=?').bind(result.partial?'partial':'completed',JSON.stringify(result),now(),id,token).run();
   }catch(e){
     console.error('AWT run failed',id,String(e.message||e).slice(0,300));
