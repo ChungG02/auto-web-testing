@@ -1,4 +1,4 @@
-import { VIEWPORTS, discoverLinks, canRequest } from './policy.mjs';
+import { VIEWPORTS, discoverLinks, canRequest, validateDiscoveryLimit } from './policy.mjs';
 import { record, evaluateSnapshot, summarize } from './rules.mjs';
 import { discoverSitemaps, classifyPage, nextPage } from './discovery.mjs';
 // Executed inside Chromium; keep it self-contained for Playwright serialization.
@@ -22,10 +22,11 @@ export function readPageSnapshot() {
 const truncate=s=>String(s).slice(0,400);
 const safeError=e=>String(e?.message||e).replace(/\bhttps?:\/\/[^\s]+/g,x=>x.split('?')[0]).slice(0,300);
 export async function runScan({browser,target,config,assetHosts=[],saveScreenshot=async()=>null,allowHttp=false,onProgress=async()=>{},fixtureHandler=null,sitemapFetcher=null}) {
+  const maxDiscoveryUrls=validateDiscoveryLimit(config.maxDiscoveryUrls);
   const pending=[target],visited=new Set(),results=[],visitedTypes=new Set(); const found=new Set([target]); const primary=config.devices[0];
   const sources=new Map([[target,new Set(['target'])]]); let discoveryCapped=false;
-  const addFound=(link,source)=>{if(!found.has(link)){if(found.size>=500){discoveryCapped=true;return;}found.add(link);pending.push(link);}if(!sources.has(link))sources.set(link,new Set());sources.get(link).add(source);};
-  const sitemap=fixtureHandler&&!sitemapFetcher ? {urls:[],files:0,parsed:0,capped:false,notes:[]} : await discoverSitemaps(target,{fetcher:sitemapFetcher||globalThis.fetch,allowHttp});
+  const addFound=(link,source)=>{if(!found.has(link)){if(found.size>=maxDiscoveryUrls){discoveryCapped=true;return;}found.add(link);pending.push(link);}if(!sources.has(link))sources.set(link,new Set());sources.get(link).add(source);};
+  const sitemap=fixtureHandler&&!sitemapFetcher ? {urls:[],files:0,parsed:0,capped:false,notes:[]} : await discoverSitemaps(target,{fetcher:sitemapFetcher||globalThis.fetch,allowHttp,maxDiscoveryUrls});
   for(const link of sitemap.urls)addFound(link,'sitemap');
   while(pending.length&&visited.size<config.maxPages){
     const url=visited.size===0?pending.shift():nextPage(pending,visitedTypes);if(visited.has(url))continue;visited.add(url);visitedTypes.add(classifyPage(url));
@@ -87,5 +88,5 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
   }
   const summary=summarize(results);
   const partial=results.some(p=>p.checks.some(c=>c.id==='SYS-001')||p.evidenceError);
-  return {version:'0.1.1',target,config,results,summary,partial,discovery:{method:sitemap.parsed?'sitemap+internal-links':'internal-links-bfs',discovered:found.size,scanned:visited.size,remaining:pending.length,capped:discoveryCapped||sitemap.capped,sitemap:{files:sitemap.files,parsed:sitemap.parsed,urls:sitemap.urls.length,notes:sitemap.notes},sampledPages:[...visited].map(url=>({url,type:classifyPage(url),sources:[...sources.get(url)]}))},limitations:['Chỉ quét URL công khai cùng origin; sitemap XML có giới hạn, không theo redirect sitemap; phân loại trang theo URL và ưu tiên nhóm trang khác nhau. URL phát hiện không đồng nghĩa URL đã kiểm tra.','Chỉ quan sát hình ảnh trong viewport ban đầu, không đánh giá toàn bộ hình ảnh lazy-load.','Không tự gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
+  return {version:'0.2.0-dev.2',target,config:{...config,maxDiscoveryUrls},results,summary,partial,discovery:{method:sitemap.parsed?'sitemap+internal-links':'internal-links-bfs',discovered:found.size,scanned:visited.size,maxUrls:maxDiscoveryUrls,remaining:pending.length,capped:discoveryCapped||sitemap.capped,sitemap:{files:sitemap.files,parsed:sitemap.parsed,urls:sitemap.urls.length,notes:sitemap.notes,limits:sitemap.limits,bytes:sitemap.bytes,remainingSitemaps:sitemap.remainingSitemaps,reasons:sitemap.reasons},sampledPages:[...visited].map(url=>({url,type:classifyPage(url),sources:[...sources.get(url)]}))},limitations:['Chỉ quét URL công khai cùng origin; sitemap XML đọc theo batch trong một lượt có giới hạn URL, số file, dung lượng và thời gian; không theo redirect sitemap; phân loại trang theo URL và ưu tiên nhóm trang khác nhau. URL phát hiện không đồng nghĩa URL đã kiểm tra.','Chỉ quan sát hình ảnh trong viewport ban đầu, không đánh giá toàn bộ hình ảnh lazy-load.','Không tự gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
 }

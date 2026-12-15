@@ -32,12 +32,27 @@ export function canRequest(raw, method, target, assets=[], isNavigation=false) {
     return !isNavigation && u.protocol==='https:' && !u.port && assets.includes(u.hostname.toLowerCase());
   } catch {return false;}
 }
+export const DISCOVERY_LIMITS = Object.freeze([500,2000,5000,10000]);
+export const DEFAULT_DISCOVERY_LIMIT = 500;
+export function validateDiscoveryLimit(raw=DEFAULT_DISCOVERY_LIMIT) {
+  const value=Number(raw);
+  if(!DISCOVERY_LIMITS.includes(value)) throw new Error('Giới hạn khám phá phải là 500, 2000, 5000 hoặc 10000 URL.');
+  return value;
+}
+// CLI-only normalization; API still requires an array of valid device names.
+export function parseDeviceArgs(args) {
+  const i=args.indexOf('--devices');
+  if(i<0) return ['desktop','mobile'];
+  const values=[];
+  for(let j=i+1;j<args.length&&!args[j].startsWith('--');j++) values.push(args[j]);
+  return values.join(' ').split(/[,\s]+/).filter(Boolean);
+}
 export function scanConfig(input,max=5) {
   const limit=Math.min(5,Math.max(1,Number(max)||5));
   const pages=Number(input.maxPages??3);
   if(!Number.isInteger(pages)||pages<1||pages>limit) throw new Error(`Số trang phải từ 1 đến ${limit}.`);
   const devices=input.devices??['desktop','mobile'];
   if(!Array.isArray(devices)||!devices.length||devices.some(x=>!['desktop','mobile','tablet'].includes(x))) throw new Error('Thiết bị không hợp lệ.');
-  return {maxPages:pages,devices:[...new Set(devices)]};
+  return {maxPages:pages,devices:[...new Set(devices)],maxDiscoveryUrls:validateDiscoveryLimit(input.maxDiscoveryUrls)};
 }
 export const VIEWPORTS={desktop:{width:1440,height:900},tablet:{width:768,height:1024},mobile:{width:390,height:844}};
