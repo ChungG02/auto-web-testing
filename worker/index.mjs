@@ -21,7 +21,7 @@ app.use('*',async(c,next)=>{
   }
   await next();
 });
-app.get('/api/health',c=>c.json({ok:true,version:'0.3.0-dev.1',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'0.3.0-dev.2',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 app.get('/api/runs',async c=>{
   const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,config_json,json_extract(result_json,\'$.version\') AS version,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
   return c.json(results.map(r=>({...r,summary:r.summary?JSON.parse(r.summary):null,config:JSON.parse(r.config_json),config_json:undefined})));
@@ -29,7 +29,7 @@ app.get('/api/runs',async c=>{
 async function getRun(db,id){if(!safeId(id))return null;const r=await db.prepare('SELECT * FROM runs WHERE id=?').bind(id).first();return r?{...r,config:JSON.parse(r.config_json),result:r.result_json?JSON.parse(r.result_json):null,config_json:undefined,result_json:undefined,attempt_token:undefined}:null;}
 app.get('/api/runs/:id',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));return r?c.json(r):c.json({error:'Không tìm thấy lần kiểm thử.'},404)});
 async function createRun(c,input,previous=null){
-  let target,config;try{target=validateTarget(input.url,splitHosts(c.env.ALLOWED_HOSTS));config=scanConfig(input,c.env.MAX_PAGES);}catch(e){return c.json({error:e.message},400);}
+  let target,config;try{target=validateTarget(input.url,splitHosts(c.env.ALLOWED_HOSTS));config=scanConfig(input,c.env.MAX_PAGES);if(config.validation?.oldUrl)config.validation.oldUrl=validateTarget(config.validation.oldUrl,splitHosts(c.env.ALLOWED_HOSTS));}catch(e){return c.json({error:e.message},400);}
   const project=String(input.project||new URL(target).hostname).trim().slice(0,120)||new URL(target).hostname;
   const id=crypto.randomUUID(),t=now();
   // Prevent unbounded submissions by trusted users; exact concurrency handled by queue.
@@ -84,7 +84,7 @@ async function consumeRun(env,id,attempts){
   let browser;
   try{
     browser=await launch(env.BROWSER);
-    const result=await runScan({browser,target,config:r.config,assetHosts:splitHosts(env.ASSET_HOSTS),saveScreenshot:async(buf,meta)=>{const key=`runs/${id}/${token}/${meta.index}-${meta.device}.png`;await env.EVIDENCE.put(key,buf,{httpMetadata:{contentType:'image/png'}});return key;},onProgress:async()=>{await env.DB.prepare('UPDATE runs SET updated_at=? WHERE id=? AND attempt_token=?').bind(now(),id,token).run();}});
+    const result=await runScan({browser,target,config:r.config,allowOld:raw=>{try{return !!validateTarget(raw,splitHosts(env.ALLOWED_HOSTS));}catch{return false;}},assetHosts:splitHosts(env.ASSET_HOSTS),saveScreenshot:async(buf,meta)=>{const key=`runs/${id}/${token}/${meta.index}-${meta.device}.png`;await env.EVIDENCE.put(key,buf,{httpMetadata:{contentType:'image/png'}});return key;},onProgress:async()=>{await env.DB.prepare('UPDATE runs SET updated_at=? WHERE id=? AND attempt_token=?').bind(now(),id,token).run();}});
     if(r.previous_id){const old=await getRun(env.DB,r.previous_id);if(old?.result){result.comparison=compareRuns(old.result,result);result.groupComparison=compareIssueGroups(old.result,result);}}
     await env.DB.prepare('UPDATE runs SET status=?,result_json=?,updated_at=?,error=NULL WHERE id=? AND attempt_token=?').bind(result.partial?'partial':'completed',JSON.stringify(result),now(),id,token).run();
   }catch(e){

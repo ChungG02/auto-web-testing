@@ -1,3 +1,4 @@
+import {validationConfig} from './website-validation.mjs';
 export const splitHosts = (s='') => String(s).split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
 export function normalizeUrl(raw, {allowHttp=false}={}) {
   if(typeof raw!=='string' || raw.length>2048) throw new Error('URL không hợp lệ.');
@@ -54,6 +55,7 @@ export function scanConfig(input,max=5) {
   const devices=input.devices??['desktop','mobile'];
   if(!Array.isArray(devices)||!devices.length||devices.some(x=>!['desktop','mobile','tablet'].includes(x))) throw new Error('Thiết bị không hợp lệ.');
   if(input.advanced!==undefined&&typeof input.advanced!=='boolean')throw new Error('advanced phải là boolean.');
-  return {...(input.advanced===true?{advanced:true}:{}),maxPages:pages,devices:[...new Set(devices)],maxDiscoveryUrls:validateDiscoveryLimit(input.maxDiscoveryUrls)};
+  const validation=validationConfig(input.validation);
+  return {...(validation?{validation}:{}),...(input.advanced===true?{advanced:true}:{}),maxPages:pages,devices:[...new Set(devices)],maxDiscoveryUrls:validateDiscoveryLimit(input.maxDiscoveryUrls)};
 }
 export const VIEWPORTS={desktop:{width:1440,height:900},tablet:{width:768,height:1024},mobile:{width:390,height:844}};
