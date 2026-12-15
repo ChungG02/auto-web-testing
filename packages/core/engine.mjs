@@ -1,3 +1,4 @@
+import {classifyWithDom,probeLinks,linkCheck,LINK_BUDGET} from './universal.mjs';
 import { VIEWPORTS, discoverLinks, canRequest, validateDiscoveryLimit } from './policy.mjs';
 import { record, evaluateSnapshot, summarize } from './rules.mjs';
 import { discoverSitemaps, classifyPage, nextPage } from './discovery.mjs';
@@ -14,16 +15,39 @@ export function readPageSnapshot() {
   const overflow=Math.max(0,Math.max(document.documentElement.scrollWidth,document.body?.scrollWidth||0)-width);
   const offenderElements=overflow>2?[...document.querySelectorAll('body *')].slice(0,5000).filter(e=>{const r=e.getBoundingClientRect();return visible(e)&&r.right>width+2;}).slice(0,8):[];
   const offenders=offenderElements.map(selector);
+  // Bounded heuristic observations; do not click, scroll or modify the page.
+  const item=(e,state,extra={})=>({...describe(e),kind:'element',state,...extra});
+  const controls=[...document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,[role=button]')].slice(0,600).filter(e=>visible(e)&&!e.disabled&&!e.closest('[inert],[aria-hidden=true]'));
+  const textNodes=[...document.querySelectorAll('p,h1,h2,h3,h4,h5,h6,button,a,label,span,div')].slice(0,2000).filter(e=>visible(e)&&e.childElementCount===0&&e.textContent.trim());
+  const clipped=textNodes.filter(e=>{const s=getComputedStyle(e);return (['hidden','clip'].includes(s.overflowX)&&e.scrollWidth>e.clientWidth+3)||(['hidden','clip'].includes(s.overflowY)&&e.scrollHeight>e.clientHeight+3);}).slice(0,10).map(e=>item(e,'Possible clipping'));
+  const covered=controls.filter(e=>{const r=e.getBoundingClientRect(),x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2,y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;const hit=document.elementFromPoint(x,y);return hit&&!e.contains(hit)&&!hit.contains(e)&&getComputedStyle(e).pointerEvents!=='none';}).slice(0,10).map(e=>item(e,'Possible obstruction'));
+  const named=e=>{const label=e.getAttribute('aria-label')?.trim();const refs=(e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean).map(id=>document.getElementById(id)?.textContent?.trim()).filter(Boolean);return !!(label||refs.length||[...(e.labels||[])].some(l=>l.textContent.trim())||e.getAttribute('title')?.trim()||e.getAttribute('alt')?.trim()||e.querySelector('img[alt]:not([alt=""])')||(!e.matches('input,select,textarea')&&e.textContent.trim())||e.matches('input[type=submit],input[type=reset]')||(e.matches('input[type=button]')&&e.value.trim()));};
+  const unnamed=controls.filter(e=>!named(e)).slice(0,10).map(e=>item(e,'Possible missing accessible name'));
+  const canon=[...document.querySelectorAll('link[rel~=canonical i]')];
+  const canonicalValid=e=>{try{const raw=e.getAttribute('href')||'';const u=new URL(raw);return /^https?:\/\//i.test(raw)&&!u.username&&!u.password;}catch{return false;}};
+  const canonicalIssues=canon.length!==1?[{kind:'metadata',state:`${canon.length} canonical`}]:!canonicalValid(canon[0])?[{kind:'metadata',state:'Canonical không tuyệt đối',url:canon[0].getAttribute('href')||''}]:[];
+  const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].slice(0,500).filter(e=>!e.closest('[hidden],[aria-hidden=true]')&&getComputedStyle(e).display!=='none');
+  const headingIssues=[];let last=0;for(const e of headings){const n=Number(e.tagName[1]);if(last&&n>last+1&&headingIssues.length<10)headingIssues.push(item(e,`H${last} → H${n}`));last=n;}
+  const robotsIssues=[...document.querySelectorAll('meta[name=robots i],meta[name=googlebot i]')].filter(e=>/(?:^|[\s,])(noindex|none)(?:$|[\s,])/i.test(e.content)).slice(0,10).map(e=>({kind:'metadata',state:'noindex',selector:selector(e)}));
+  const viewportIssues=/width\s*=\s*device-width/i.test(document.querySelector('meta[name=viewport i]')?.content||'')?[]:[{kind:'metadata',state:'Thiếu width=device-width'}];
+  const anchors=[...document.querySelectorAll('a[href]')].slice(0,1500);const fragments=anchors.filter(e=>{try{const u=new URL(e.href),here=new URL(location.href);return u.origin===here.origin&&u.pathname===here.pathname&&u.search===here.search&&u.hash.length>1;}catch{return false;}});
+  const fragmentIssues=fragments.filter(e=>{try{const id=decodeURIComponent(new URL(e.href).hash.slice(1));return !document.getElementById(id)&&!document.getElementsByName(id).length;}catch{return true;}}).slice(0,10).map(e=>item(e,'Fragment target not found',{url:e.href}));
+  const forms=[...document.forms].slice(0,100).filter(e=>visible(e));const formIssues=forms.filter(e=>![...e.elements].some(c=>c.type==='submit'||c.type==='image')).slice(0,10).map(e=>item(e,'No native submit control'));
+  const lang=document.documentElement.lang.trim();let validLang=true;if(lang)try{Intl.getCanonicalLocales(lang)}catch{validLang=false;}
+  const structuredTypes=new Set();const walk=(v,depth=0)=>{if(!v||typeof v!=='object'||depth>6)return;if(Array.isArray(v)){v.slice(0,100).forEach(x=>walk(x,depth+1));return;}for(const t of [v['@type']].flat())if(typeof t==='string')structuredTypes.add(t.split('/').at(-1));if(v['@graph'])walk(v['@graph'],depth+1);if(v.mainEntity)walk(v.mainEntity,depth+1);};
+  for(const e of [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0,20)){if(e.textContent.length<=100000)try{walk(JSON.parse(e.textContent))}catch{}}
+  const universal={clipped,covered,unnamed,canonicalIssues,headingIssues,robotsIssues,viewportIssues,fragmentIssues,formIssues,langIssues:validLang?[]:[{kind:'metadata',state:'Invalid lang'}],hasLang:!!lang,headingCount:headings.length,textCount:textNodes.length,controlCount:controls.length,fragmentCount:fragments.length,formCount:forms.length,structuredTypes:[...structuredTypes]};
   const nav=performance.getEntriesByType('navigation')[0];
-  return { title:document.title.trim().slice(0,300),description:(document.querySelector('meta[name="description"]')?.content||'').trim().slice(0,300),h1:document.querySelectorAll('h1').length,lang:document.documentElement.lang.trim(),overflow,offenders,
+  return { universal,title:document.title.trim().slice(0,300),description:(document.querySelector('meta[name="description"]')?.content||'').trim().slice(0,300),h1:document.querySelectorAll('h1').length,lang:document.documentElement.lang.trim(),overflow,offenders,
     broken:imgs.filter(i=>i.complete&&!i.naturalWidth&&(i.currentSrc||i.getAttribute('src'))).slice(0,10).map(imageInfo),pendingImages:imgs.filter(i=>!i.complete).length,pendingDetails:imgs.filter(i=>!i.complete).slice(0,10).map(imageInfo),offenderDetails:offenderElements.map(describe),missingAlt:imgs.filter(i=>!i.hasAttribute('alt')).slice(0,10).map(selector),altDetails:imgs.filter(i=>!i.hasAttribute('alt')).slice(0,10).map(imageInfo),viewport:{width:innerWidth,height:innerHeight},dcl:nav?.domContentLoadedEventEnd>0?Math.round(nav.domContentLoadedEventEnd):null,
     links:[...document.querySelectorAll('a[href]')].slice(0,1500).map(a=>a.href)};
 }
 const truncate=s=>String(s).slice(0,400);
 const safeError=e=>String(e?.message||e).replace(/\bhttps?:\/\/[^\s]+/g,x=>x.split('?')[0]).slice(0,300);
-export async function runScan({browser,target,config,assetHosts=[],saveScreenshot=async()=>null,allowHttp=false,onProgress=async()=>{},fixtureHandler=null,sitemapFetcher=null}) {
+export async function runScan({browser,target,config,assetHosts=[],saveScreenshot=async()=>null,allowHttp=false,onProgress=async()=>{},fixtureHandler=null,sitemapFetcher=null,linkFetcher=null}) {
   const maxDiscoveryUrls=validateDiscoveryLimit(config.maxDiscoveryUrls);
   const pending=[target],visited=new Set(),results=[],visitedTypes=new Set(); const found=new Set([target]); const primary=config.devices[0];
+  const linkCache=new Map(),linkBudget={left:LINK_BUDGET};let linkChecked=0,linkSkipped=0,linkTimeRemaining=8000;const classifications=new Map();
   const sources=new Map([[target,new Set(['target'])]]); let discoveryCapped=false;
   const addFound=(link,source)=>{if(!found.has(link)){if(found.size>=maxDiscoveryUrls){discoveryCapped=true;return;}found.add(link);pending.push(link);}if(!sources.has(link))sources.set(link,new Set());sources.get(link).add(source);};
   const sitemap=fixtureHandler&&!sitemapFetcher ? {urls:[],files:0,parsed:0,capped:false,notes:[]} : await discoverSitemaps(target,{fetcher:sitemapFetcher||globalThis.fetch,allowHttp,maxDiscoveryUrls});
@@ -67,11 +91,14 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
           logs.resourceByUrl=network;
           result.viewport=s.viewport;
           result.checks.push(...evaluateSnapshot(s,logs,{desktopOnly:device===primary}));
+          if(s.universal){const classification=classifyWithDom(result.pageType,s.universal.structuredTypes);result.pageType=classification.type;result.classification=classification;if(device===primary){classifications.set(url,classification);visitedTypes.add(classification.type);
+            if(!fixtureHandler||linkFetcher){if(result.checks.some(x=>['FAIL','REVIEW'].includes(x.status))){try{result.screenshot=await saveScreenshot(await page.screenshot({timeout:7000,scale:'css'}),{url,device,index:results.length});}catch(e){result.evidenceError=safeError(e);}}const linkStart=Date.now();const links=await probeLinks({links:s.links,target,base:url,fetcher:linkFetcher||globalThis.fetch,cache:linkCache,budget:linkBudget,allowHttp,deadline:linkStart+linkTimeRemaining});linkTimeRemaining=Math.max(0,linkTimeRemaining-(Date.now()-linkStart));result.checks.push(linkCheck(record,links));linkChecked+=links.rows.length;linkSkipped+=links.skipped;}
+          }}
           for(const link of discoverLinks(s.links,target,{allowHttp})){
             addFound(link,'internal-link');
           }
         }
-        if(result.checks.some(x=>x.status!=='PASS')){
+        if(!result.screenshot&&!result.evidenceError&&result.checks.some(x=>['FAIL','REVIEW'].includes(x.status))){
           try {result.screenshot=await saveScreenshot(await page.screenshot({timeout:7000,scale:'css'}),{url,device,index:results.length});}
           catch(e){result.evidenceError=safeError(e);}
         }
@@ -88,5 +115,5 @@ export async function runScan({browser,target,config,assetHosts=[],saveScreensho
   }
   const summary=summarize(results);
   const partial=results.some(p=>p.checks.some(c=>c.id==='SYS-001')||p.evidenceError);
-  return {version:'0.2.0-dev.2',target,config:{...config,maxDiscoveryUrls},results,summary,partial,discovery:{method:sitemap.parsed?'sitemap+internal-links':'internal-links-bfs',discovered:found.size,scanned:visited.size,maxUrls:maxDiscoveryUrls,remaining:pending.length,capped:discoveryCapped||sitemap.capped,sitemap:{files:sitemap.files,parsed:sitemap.parsed,urls:sitemap.urls.length,notes:sitemap.notes,limits:sitemap.limits,bytes:sitemap.bytes,remainingSitemaps:sitemap.remainingSitemaps,reasons:sitemap.reasons},sampledPages:[...visited].map(url=>({url,type:classifyPage(url),sources:[...sources.get(url)]}))},limitations:['Chỉ quét URL công khai cùng origin; sitemap XML đọc theo batch trong một lượt có giới hạn URL, số file, dung lượng và thời gian; không theo redirect sitemap; phân loại trang theo URL và ưu tiên nhóm trang khác nhau. URL phát hiện không đồng nghĩa URL đã kiểm tra.','Chỉ quan sát hình ảnh trong viewport ban đầu, không đánh giá toàn bộ hình ảnh lazy-load.','Không tự gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
+  return {version:'0.2.0-dev.3',target,config:{...config,maxDiscoveryUrls},results,summary,partial,linkAudit:{requestLimit:LINK_BUDGET,requests:LINK_BUDGET-linkBudget.left,unique:linkCache.size,checkedOccurrences:linkChecked,skippedOccurrences:linkSkipped},discovery:{method:sitemap.parsed?'sitemap+internal-links':'internal-links-bfs',discovered:found.size,scanned:visited.size,maxUrls:maxDiscoveryUrls,remaining:pending.length,capped:discoveryCapped||sitemap.capped,sitemap:{files:sitemap.files,parsed:sitemap.parsed,urls:sitemap.urls.length,notes:sitemap.notes,limits:sitemap.limits,bytes:sitemap.bytes,remainingSitemaps:sitemap.remainingSitemaps,reasons:sitemap.reasons},sampledPages:[...visited].map(url=>({url,type:classifications.get(url)?.type||classifyPage(url),classification:classifications.get(url),sources:[...sources.get(url)]}))},limitations:['Chỉ quét URL công khai cùng origin; sitemap XML đọc theo batch trong một lượt có giới hạn URL, số file, dung lượng và thời gian; không theo redirect sitemap; phân loại theo URL và gợi ý structured data, ưu tiên nhóm trang khác nhau. URL phát hiện không đồng nghĩa URL đã kiểm tra.','Chỉ quan sát hình ảnh trong viewport ban đầu, không đánh giá toàn bộ hình ảnh lazy-load.','Kiểm tra form, fragment, clipping và tên truy cập bằng heuristic; không click hoặc gửi form, không kiểm thử nghiệp vụ hoặc CMS; không kiểm tra chuyển đổi locale/animation.','Kiểm tra HTTP liên kết nội bộ bằng GET có giới hạn 12 request/lượt và ngân sách thời gian 8 giây, không theo redirect ngoài origin; không kiểm tra toàn bộ liên kết, không xác nhận soft-404.','Điểm nội bộ dựa trên PASS / (PASS + FAIL), không phải Lighthouse. REVIEW và SKIP không được tính là PASS.','Ảnh viewport gốc có lớp khoanh vùng theo tọa độ DOM tại thời điểm quan sát (nếu có); phần tử động có thể dịch chuyển. Chưa có trace.']};
 }

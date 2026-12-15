@@ -1,5 +1,7 @@
+import {UNIVERSAL_RULES,universalChecks} from './universal.mjs';
 // Rules are deterministic and intentionally bounded. REVIEW is never counted as PASS.
 export const RULES={
+ ...UNIVERSAL_RULES,
  'LINK-001':{category:'Liên kết',title:'Trang không trả về HTTP thành công',severity:'High',fix:'Kiểm tra route, trạng thái deploy, redirect hoặc nội dung bị xóa. Sửa đường dẫn hoặc cấu hình chuyển hướng đúng đích.'},
  'SEO-001':{category:'SEO',title:'Thiếu tiêu đề trang',severity:'Medium',fix:'Bổ sung thẻ <title> riêng, mô tả đúng nội dung của trang.'},
  'SEO-002':{category:'SEO',title:'Thiếu meta description',severity:'Medium',fix:'Bổ sung meta description trong layout hoặc trường SEO của CMS.'},
@@ -48,7 +50,7 @@ export function evaluateSnapshot(s, logs, {desktopOnly=false}={}) {
   if(blocked.length)out.push(record('ERR-003','REVIEW',blocked.join('\n'),'Tài nguyên cần thiết được phép tải',{elements:resourceDetails(n=>n.state==='Blocked',RULES['ERR-003'].fix),source:'environment'}));
   if(logs.failed.length)out.push(record('ERR-004','REVIEW',logs.failed.join('\n'),'Không có request thất bại ở tầng mạng',{elements:resourceDetails(n=>['Timeout','Network failed'].includes(n.state),RULES['ERR-004'].fix)}));
   out.push(record('PERF-001',s.dcl==null||s.dcl>3000?'REVIEW':'PASS',s.dcl==null?'Không đo được':`${s.dcl} ms`,'DOMContentLoaded ≤ 3000 ms (ngưỡng nội bộ)'));
-  return out;
+  return [...out,...universalChecks(s.universal,record,desktopOnly)];
 }
 export const isEnvironmentIssue=c=>c.source==='environment'||['ERR-003','SYS-001'].includes(c.id);
 export const issueCategory=c=>isEnvironmentIssue(c)?'Môi trường kiểm thử':c.category;
@@ -70,5 +72,6 @@ export function compareRuns(previous,current){
   const old=previous.results.flatMap(p=>p.checks).filter(x=>x.status==='FAIL');
   const newChecks=new Map(current.results.flatMap(p=>p.checks).map(x=>[issueKey(x),x]));
   const oldKeys=new Set(old.map(issueKey));
-  return {fixed:old.filter(x=>newChecks.get(issueKey(x))?.status==='PASS').map(issueKey),persisting:old.filter(x=>newChecks.get(issueKey(x))?.status==='FAIL').map(issueKey),unconfirmed:old.filter(x=>!['PASS','FAIL'].includes(newChecks.get(issueKey(x))?.status)).map(issueKey),newFailures:[...newChecks.values()].filter(x=>x.status==='FAIL'&&!oldKeys.has(issueKey(x))).map(issueKey)};
+  const outcome=x=>{const c=newChecks.get(issueKey(x));if(x.id!=='LINK-002')return c?.status;const oldBad=(x.auditedLinks||[]).filter(a=>a.state==='FAIL');if(!oldBad.length)return undefined;const now=new Map((c?.auditedLinks||[]).map(a=>[a.url,a.state]));if(oldBad.some(a=>now.get(a.url)==='FAIL'))return 'FAIL';return oldBad.every(a=>now.get(a.url)==='PASS')?'PASS':undefined;};
+  return {fixed:old.filter(x=>outcome(x)==='PASS').map(issueKey),persisting:old.filter(x=>outcome(x)==='FAIL').map(issueKey),unconfirmed:old.filter(x=>!['PASS','FAIL'].includes(outcome(x))).map(issueKey),newFailures:[...newChecks.values()].filter(x=>x.status==='FAIL'&&!oldKeys.has(issueKey(x))).map(issueKey)};
 }
