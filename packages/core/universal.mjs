@@ -28,7 +28,7 @@ export function universalChecks(u, record, primary){
  const out=[];
  const add=(id,items,expected,scanned, extra={})=>{const list=items||[];out.push(record(id,list.length?'REVIEW':scanned?'PASS':'SKIP',list.length?`${list.length} dấu hiệu (mẫu tối đa 10)`:scanned?'Không ghi nhận dấu hiệu trong mẫu':'Không có phần tử phù hợp',expected,{...(!list.length&&!scanned?{skipReason:'NO_SAMPLE'}:{}),...extra,elements:list.slice(0,10).map(x=>({...x,fix:UNIVERSAL_RULES[id].fix}))}));};
  if(primary){
-  add('SEO-004',u.canonicalIssues,'Một canonical tuyệt đối hợp lệ',true);
+  add('SEO-004',u.canonicalIssues,'Một canonical tuyệt đối hợp lệ',true,u.canonicalDetails?{details:u.canonicalDetails}:{});
   add('SEO-005',u.headingIssues,'Cấu trúc heading nhất quán',u.headingCount>0);
   add('SEO-006',u.robotsIssues,'Không có chỉ thị noindex ngoài dự kiến',true);
   add('I18N-002',u.langIssues,'Mã lang hợp lệ nếu được khai báo',u.hasLang);

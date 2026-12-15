@@ -6,7 +6,7 @@ import {probeLinks} from './universal.mjs';
 export const RETEST_LIMITS=Object.freeze({groups:5,visits:9,cases:30,linkRequests:12});
 const terminal=s=>['completed','partial'].includes(s);
 const pageRules=new Set(['LINK-001','SEO-001','SEO-002','SEO-003','SEO-004','SEO-006','I18N-001','I18N-002','RES-001','RES-002']);
-const domRules=new Set(['UI-002','UI-003','A11Y-001','UI-001','RES-001']);
+const domRules=new Set(['UI-002','UI-003','A11Y-001','UI-001','RES-001','FUNC-001','FUNC-002','SEO-005']);
 const netRules=new Set(['ERR-002','ERR-003','ERR-004']);
 const str=(s,n=1200)=>typeof s==='string'?s.slice(0,n):'';
 const same=(a,b)=>a===b;
@@ -26,7 +26,7 @@ export function buildRetestPlan(run,keys,maxPages=5,occurrenceIndex=null){
     else if(netRules.has(g.id)&&e?.url&&e.url.length<=2048)mode='network';
     else if(domRules.has(g.id)&&e?.selector&&e.selector.length<=2048&&!o.advanced)mode='dom';
     else if(pageRules.has(g.id)&&!o.advanced&&(!e||g.id==='SEO-004'||g.id==='SEO-006'))mode='page';
-    cases.push({key,id:g.id,mode,url:o.url,device:o.device,viewport:o.viewport||VIEWPORTS[o.device],finalUrl:p?.finalUrl||o.url,selector:str(e?.selector,2048),resource:str(e?.url,2048),tag:str(e?.tag,40),textSample:str(e?.textSample,160),before:{status:o.status,actual:str(o.actual),element:e||null,screenshot:o.screenshot||p?.screenshot||null},expected:str(o.expected)});
+    cases.push({key,id:g.id,mode,url:o.url,device:o.device,viewport:o.viewport||VIEWPORTS[o.device],finalUrl:p?.finalUrl||o.url,selector:str(e?.selector,2048),resource:str(e?.url,2048),tag:str(e?.tag,40),textSample:str(e?.textSample,160),before:{status:o.status,actual:str(o.actual),element:e||null,screenshot:o.screenshot||p?.screenshot||null,...(o.details?{details:o.details}:{})},expected:str(o.expected)});
    }
   }
  }
@@ -47,6 +47,12 @@ export function inspectRetestElement({id,selector,tag,textSample,resource}){
  if(id==='RES-001'){const overflow=Math.max(0,Math.max(document.documentElement.scrollWidth,document.body?.scrollWidth||0)-document.documentElement.clientWidth);return {status:overflow<=2?'PASS':'REVIEW',actual:`Tràn ngang toàn trang: ${overflow} px; đối tượng gốc còn hiển thị.`,element};}
  if(id==='UI-002'){const css={scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,overflowX:s.overflowX,overflowY:s.overflowY,textOverflow:s.textOverflow,lineClamp:s.webkitLineClamp};const clipped=(['hidden','clip'].includes(s.overflowX)&&el.scrollWidth>el.clientWidth+3)||(['hidden','clip'].includes(s.overflowY)&&el.scrollHeight>el.clientHeight+3);return {status:clipped?'REVIEW':'PASS',actual:clipped?'Vẫn có dấu hiệu clipping tại đối tượng gốc.':'Không còn dấu hiệu clipping theo quy tắc tại đối tượng gốc.',element:{...element,css}};}
  if(id==='UI-003'){const hit=document.elementFromPoint(x,y);if(!hit||s.pointerEvents==='none'||el.disabled)return {status:'SKIP',actual:'Không đủ bằng chứng hit-test.'};const covered=!el.contains(hit)&&!hit.contains(el);return {status:covered?'REVIEW':'PASS',actual:covered?'Điểm giữa vẫn có dấu hiệu bị che.':'Hit-test tại đối tượng gốc không còn dấu hiệu che.',element:{...element,hitTag:hit.tagName.toLowerCase()}};}
+ if(id==='FUNC-001'){
+  if(el.tagName!=='A'||!resource||el.href!==resource)return {status:'SKIP',actual:'Liên kết fragment gốc không khớp.'};
+  try{const u=new URL(el.href),here=new URL(location.href);if(u.origin!==here.origin||u.pathname!==here.pathname||u.search!==here.search||u.hash.length<=1)return {status:'SKIP',actual:'Fragment không cùng trang.'};const target=decodeURIComponent(u.hash.slice(1));const ok=!!document.getElementById(target)||document.getElementsByName(target).length>0;return {status:ok?'PASS':'REVIEW',actual:ok?'Đích fragment tồn tại.':'Đích fragment vẫn thiếu.',element:{...element,url:el.href}};}catch{return {status:'SKIP',actual:'Không xác nhận được fragment.'};}
+ }
+ if(id==='FUNC-002'){if(el.tagName!=='FORM')return {status:'SKIP',actual:'Form gốc không khớp.'};const ok=[...el.elements].some(c=>c.type==='submit'||c.type==='image');return {status:ok?'PASS':'REVIEW',actual:ok?'Form có điều khiển gửi native.':'Form vẫn thiếu điều khiển gửi native.',element};}
+ if(id==='SEO-005'){const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].slice(0,500).filter(e=>!e.closest('[hidden],[aria-hidden=true]')&&getComputedStyle(e).display!=='none');const i=headings.indexOf(el);if(i<=0)return {status:'SKIP',actual:'Không xác nhận được heading trước đối tượng gốc.'};const prev=Number(headings[i-1].tagName[1]),cur=Number(el.tagName[1]);return {status:cur<=prev+1?'PASS':'REVIEW',actual:`H${prev} → H${cur}`,element};}
  if(el.tagName!=='IMG'||(resource&&(el.currentSrc||el.src)!==resource))return {status:'SKIP',actual:'Ảnh gốc không còn khớp.'};
  if(id==='A11Y-001')return {status:el.hasAttribute('alt')?'PASS':'FAIL',actual:el.hasAttribute('alt')?'Ảnh gốc có thuộc tính alt.':'Ảnh gốc vẫn thiếu alt.',element};
  if(id==='UI-001')return {status:el.complete&&el.naturalWidth>0?'PASS':'REVIEW',actual:el.complete&&el.naturalWidth>0?'Ảnh gốc đã giải mã thành công.':'Chưa xác nhận ảnh gốc tải thành công.',element};
@@ -68,17 +74,18 @@ export async function runTargeted({browser,target,config,assetHosts=[],saveScree
    try{
     if(problem)obs={status:'SKIP',actual:problem,skipReason:'ACTION_INCOMPLETE'};
     else if(c.viewport?.width!==viewport.width||c.viewport?.height!==viewport.height)obs={status:'SKIP',actual:'Viewport gốc khác viewport hiện tại.',skipReason:'STATE_UNAVAILABLE'};
+    else if(c.mode==='link'&&(!snapshot||!same(p.finalUrl,c.finalUrl)))obs={status:'SKIP',actual:'Trang nguồn không khớp điều kiện gốc.',skipReason:'STATE_UNAVAILABLE'};
     else if(c.mode==='link'){const started=Date.now();const a=await probeLinks({links:[c.resource],target,base:url,cache,budget,fetcher:linkFetcher,maxNew:1,maxRequests:4,deadline:started+Math.min(8000,linkTime),retryTransient:true});linkTime=Math.max(0,linkTime-(Date.now()-started));const v=a.rows.find(x=>x.url===c.resource);obs=v?{status:v.state,actual:`${v.url} · ${v.reason}`,element:v}:{status:'SKIP',actual:'URL đích chưa được thử.',skipReason:'BUDGET_EXHAUSTED'};}
     else if(c.id==='LINK-001'&&c.mode==='page'&&status){obs={status:status>=200&&status<300&&same(p.finalUrl,c.finalUrl)?'PASS':status>=400?'FAIL':'REVIEW',actual:`HTTP ${status} → ${p.finalUrl}`};}
     else if(!snapshot||!same(p.finalUrl,c.finalUrl))obs={status:'SKIP',actual:'Trang hoặc URL cuối không khớp điều kiện gốc.',skipReason:'STATE_UNAVAILABLE'};
     else if(c.mode==='dom')obs=await page.evaluate(inspectRetestElement,c);
     else if(c.mode==='network'){const n=network.get(c.resource);obs=!n?{status:'SKIP',actual:'Request gốc không xuất hiện; không xác nhận đã sửa.',skipReason:'NO_SAMPLE'}:{status:n.state==='Response'&&n.finished&&n.status>=200&&n.status<300?'PASS':'REVIEW',actual:`${n.state} ${n.status??n.reason??''}`,element:{url:c.resource,state:n.state,httpStatus:n.status??null,reason:n.reason}};}
-    else if(c.mode==='page'){const v=evaluateSnapshot(snapshot,{errors:[],http:[],failed:[],blocked:[]},{desktopOnly:true}).find(x=>x.id===c.id);if(v)obs={status:v.status,actual:v.actual};}
+    else if(c.mode==='page'){const v=evaluateSnapshot(snapshot,{errors:[],http:[],failed:[],blocked:[]},{desktopOnly:true}).find(x=>x.id===c.id);if(v)obs={status:v.status,actual:v.actual,element:v.elements?.[0],...(c.id==='SEO-004'&&snapshot.universal?.canonicalDetails?{details:snapshot.universal.canonicalDetails}:{})};}
    }catch(e){obs={status:'SKIP',actual:str(e.message,300),skipReason:'ACTION_INCOMPLETE'};}
    if(obs.status==='PASS'&&!p.screenshot)obs={status:'SKIP',actual:'Không lưu được ảnh sau kiểm thử; chưa đủ bằng chứng.',skipReason:'ACTION_INCOMPLETE'};
-   const row={...c,status:obs.status,actual:obs.actual,after:{screenshot:p.screenshot,element:obs.element||null,actual:obs.actual},...(obs.status==='SKIP'?{skipReason:obs.skipReason||'STATE_UNAVAILABLE'}:{})};rows.push(row);p.checks.push(record(c.id,obs.status,obs.actual,c.expected,{url,device,viewport,screenshot:p.screenshot,source:obs.element?.source||(obs.element?.state==='Blocked'?'environment':undefined),...(obs.status==='SKIP'?{skipReason:row.skipReason}:{}),elements:obs.element?[obs.element]:[]}));
+   const row={...c,status:obs.status,actual:obs.actual,after:{screenshot:p.screenshot,element:obs.element||null,actual:obs.actual,...(obs.details?{details:obs.details}:{})},...(obs.status==='SKIP'?{skipReason:obs.skipReason||'STATE_UNAVAILABLE'}:{})};rows.push(row);p.checks.push(record(c.id,obs.status,obs.actual,c.expected,{url,device,viewport,screenshot:p.screenshot,source:obs.element?.source||(obs.element?.state==='Blocked'?'environment':undefined),...(obs.status==='SKIP'?{skipReason:row.skipReason}:{}),elements:obs.element?[obs.element]:[]}));
   }
   if(context)await context.close().catch(()=>{});results.push(p);await onProgress({visits:results.length});
  }
- const partial=results.some(p=>p.evidenceError),out={version:'0.4.0-dev.1',target,config,results,summary:summarize(results),partial,discovery:{method:'targeted-retest',discovered:0,scanned:new Set(results.map(x=>x.url)).size,capped:true},retest:{sourceRunId:plan.sourceRunId,rows,outcomes:retestOutcomes(plan,rows)},limitations:['Retest riêng: chỉ đối tượng được chọn; không đại diện chất lượng toàn website. Không xác nhận nếu thiếu đối tượng, ảnh hoặc điều kiện gốc. Không thực hiện nghiệp vụ hoặc gửi form.']};out.summary.quality=qualityMetrics(out);return out;
+ const partial=results.some(p=>p.evidenceError),out={version:'0.4.0',target,config,results,summary:summarize(results),partial,discovery:{method:'targeted-retest',discovered:0,scanned:new Set(results.map(x=>x.url)).size,capped:true},retest:{sourceRunId:plan.sourceRunId,rows,outcomes:retestOutcomes(plan,rows)},limitations:['Retest riêng: chỉ đối tượng được chọn; không đại diện chất lượng toàn website. Không xác nhận nếu thiếu đối tượng, ảnh hoặc điều kiện gốc. Không thực hiện nghiệp vụ hoặc gửi form.']};out.summary.quality=qualityMetrics(out);return out;
 }

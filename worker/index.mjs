@@ -1,3 +1,4 @@
+import {eligibleRetestGroups,lifecycleStats,regressionScript} from '../packages/core/retest-release.mjs';
 import {buildRetestPlan,runTargeted,lifecycleFor} from '../packages/core/targeted-retest.mjs';
 import {retestMarkdown} from '../packages/core/retest-report.mjs';
 import { Hono } from 'hono';
@@ -24,7 +25,7 @@ app.use('*',async(c,next)=>{
   }
   await next();
 });
-app.get('/api/health',c=>c.json({ok:true,version:'0.4.0-dev.1',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'0.4.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 app.get('/api/runs',async c=>{
   const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,config_json,json_extract(result_json,\'$.version\') AS version,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
   return c.json(results.map(r=>{const config=JSON.parse(r.config_json);if(config.retestPlan)config.retestPlan=true;return {...r,summary:r.summary?JSON.parse(r.summary):null,config,config_json:undefined};}));
@@ -52,11 +53,50 @@ app.post('/api/runs/:id/targeted-retest',async c=>{
  const source=await getRun(c.env.DB,c.req.param('id'));if(!source?.result)return c.json({error:'Không có kết quả gốc.'},404);
  let plan;try{const input=await retestInput(c);plan=buildRetestPlan(source,input?.keys,c.env.MAX_PAGES,input?.occurrenceIndex??null);}catch(e){return c.json({error:e.message},400);}return queuePlan(c,source,plan);
 });
+async function retestHistory(db,r){
+ const {results}=await db.prepare("SELECT id,status,updated_at,json_extract(result_json,'$.retest.outcomes') AS outcomes FROM runs WHERE project=? AND target_url=? AND status='completed' AND json_extract(config_json,'$.retestPlan') IS NOT NULL ORDER BY updated_at DESC LIMIT 100").bind(r.project,r.target_url).all();
+ return results.flatMap(x=>(JSON.parse(x.outcomes||'[]')).map(outcome=>({...x,outcome})));
+}
 app.get('/api/runs/:id/lifecycle',async c=>{
  const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Không có kết quả.'},404);
- const {results}=await c.env.DB.prepare("SELECT id,status,updated_at,json_extract(result_json,'$.retest.outcomes') AS outcomes FROM runs WHERE project=? AND target_url=? AND status='completed' AND json_extract(config_json,'$.retestPlan') IS NOT NULL ORDER BY updated_at DESC LIMIT 100").bind(r.project,r.target_url).all();
- const history=results.flatMap(x=>(JSON.parse(x.outcomes||'[]')).map(outcome=>({...x,outcome})));
+ const history=await retestHistory(c.env.DB,r);
  return c.json(lifecycleFor(groupIssues(r.result.results),history,r));
+});
+// Stats are scoped to the selected project/target and a bounded retest history.
+app.get('/api/runs/:id/lifecycle-stats',async c=>{
+ const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result||r.result.retest)return c.notFound();
+ const history=await retestHistory(c.env.DB,r);return c.json(lifecycleStats(history,lifecycleFor(groupIssues(r.result.results),history,r)));
+});
+async function retestKnowledgeContext(db,id){
+ const run=await getRun(db,id);if(!run?.result?.retest)return null;
+ const source=await getRun(db,run.result.retest.sourceRunId);if(!source||source.project!==run.project||source.target_url!==run.target_url||source.result?.retest)return null;
+ const groups=groupIssues(source.result?.results||[]);
+ return {run,source,eligible:eligibleRetestGroups(run).map(o=>groups.find(g=>g.key===o.key)).filter(Boolean)};
+}
+app.get('/api/runs/:id/knowledge-suggestions',async c=>{
+ const ctx=await retestKnowledgeContext(c.env.DB,c.req.param('id'));if(!ctx)return c.notFound();
+ const {results:notes}=await c.env.DB.prepare('SELECT id,group_key FROM knowledge_base WHERE run_id=?').bind(ctx.source.id).all();
+ const {results:links}=await c.env.DB.prepare('SELECT group_key,knowledge_id,regression_id FROM retest_knowledge_links WHERE retest_run_id=?').bind(ctx.run.id).all();
+ return c.json(ctx.eligible.map(g=>({key:g.key,id:g.id,target:g.target,environment:g.environment,existing:notes.find(n=>n.group_key===g.key)?.id||null,link:links.find(n=>n.group_key===g.key)||null,regression:g.recommendation.regression})));
+});
+app.post('/api/runs/:id/knowledge-suggestions',async c=>{
+ const ctx=await retestKnowledgeContext(c.env.DB,c.req.param('id'));if(!ctx)return c.notFound();
+ const {run,source}=ctx;let input;try{input=await retestInput(c);}catch(e){return c.json({error:e.message},400);}
+ const g=ctx.eligible.find(x=>x.key===input?.key);if(!g)return c.json({error:'Nhóm chưa đủ bằng chứng PASS toàn bộ.'},409);
+ const db=c.env.DB,t=now(),old=await db.prepare('SELECT id FROM knowledge_base WHERE run_id=? AND group_key=?').bind(source.id,g.key).first();
+ let note;if(old){if(input.reuseExisting!==true)return c.json({error:'Đã có bài học; chọn dùng lại để không ghi đè.'},409);}else{try{note=validateKnowledge({...input,state:'applied'});}catch(e){return c.json({error:e.message},400);}}
+ const original=run.config.retestPlan,plan={sourceRunId:source.id,keys:[g.key],cases:original.cases.filter(x=>x.key===g.key),totalByKey:{[g.key]:original.totalByKey[g.key]}};
+ const statements=[];
+ if(note)statements.push(db.prepare('INSERT INTO knowledge_base(id,run_id,group_key,project,issue_id,target,observed_status,state,cause,resolution,regression,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,group_key) DO NOTHING').bind(crypto.randomUUID(),source.id,g.key,source.project,g.id,g.target,g.status,note.state,note.cause,note.resolution,note.regression,t,t));
+ statements.push(db.prepare('INSERT INTO regression_cases(id,source_run_id,project,target_url,group_key,title,plan_json,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(project,target_url,group_key) DO NOTHING').bind(crypto.randomUUID(),source.id,source.project,source.target_url,g.key,g.id+' · '+g.title,JSON.stringify(plan),t));
+ statements.push(db.prepare('INSERT INTO retest_knowledge_links(retest_run_id,group_key,knowledge_id,regression_id,created_at) SELECT ?,?,k.id,r.id,? FROM knowledge_base k JOIN regression_cases r ON r.project=? AND r.target_url=? AND r.group_key=k.group_key WHERE k.run_id=? AND k.group_key=? ON CONFLICT(retest_run_id,group_key) DO NOTHING').bind(run.id,g.key,t,source.project,source.target_url,source.id,g.key));
+ await db.batch(statements);
+ const link=await db.prepare('SELECT * FROM retest_knowledge_links WHERE retest_run_id=? AND group_key=?').bind(run.id,g.key).first();return link?c.json(link):c.json({error:'Không tạo được liên kết.'},409);
+});
+app.get('/api/regressions/:id/script',async c=>{
+ const id=c.req.param('id');if(!safeId(id))return c.notFound();const row=await c.env.DB.prepare('SELECT * FROM regression_cases WHERE id=?').bind(id).first();if(!row)return c.notFound();
+ const source=await getRun(c.env.DB,row.source_run_id);if(!source||source.project!==row.project||source.target_url!==row.target_url)return c.notFound();
+ try{buildRetestPlan(source,[row.group_key],c.env.MAX_PAGES);validateTarget(row.target_url,splitHosts(c.env.ALLOWED_HOSTS));return new Response(regressionScript(row),{headers:{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':`attachment; filename="regression-${id}.test.mjs"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}catch(e){return c.json({error:e.message},400);}
 });
 app.get('/api/runs/:id/regressions',async c=>{
  const r=await getRun(c.env.DB,c.req.param('id'));if(!r)return c.notFound();
@@ -95,8 +135,8 @@ async function knowledgeForRun(db,r){const {results}=await db.prepare("SELECT k.
 app.get('/api/runs/:id/knowledge-matches',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);const rows=await knowledgeForRun(c.env.DB,r);return c.json(Object.fromEntries(groupIssues(r.result.results).map(g=>[g.key,matchKnowledge(g,rows,r.project)]).filter(([,v])=>v.length)));});
 app.get('/api/runs/:id/developer.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);const {results}=await c.env.DB.prepare('SELECT group_key,state,note FROM issue_workflow WHERE run_id=?').bind(r.id).all();return mdResponse(r.result.retest?retestMarkdown(r):developerMarkdown(r,results,await knowledgeForRun(c.env.DB,r)),`awt-${r.id}-developer.md`)});
 app.get('/api/runs/:id/leader.html',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);if(r.result.retest)return c.json({error:'Retest riêng sử dụng báo cáo Markdown.'},400);return new Response(leaderHtml(r),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}})});
-app.get('/api/knowledge',async c=>{const {results}=await c.env.DB.prepare('SELECT * FROM knowledge_base ORDER BY updated_at DESC LIMIT 100').all();return c.json(results)});
-app.get('/api/knowledge/:id/report.md',async c=>{const id=c.req.param('id');if(!safeId(id))return c.notFound();const row=await c.env.DB.prepare('SELECT * FROM knowledge_base WHERE id=?').bind(id).first();return row?mdResponse(knowledgeMarkdown(row),`AWT-KB-${id}.md`):c.notFound()});
+app.get('/api/knowledge',async c=>{const {results}=await c.env.DB.prepare('SELECT k.*,(SELECT COUNT(*) FROM retest_knowledge_links l WHERE l.knowledge_id=k.id) AS retest_links FROM knowledge_base k ORDER BY k.updated_at DESC LIMIT 100').all();return c.json(results)});
+app.get('/api/knowledge/:id/report.md',async c=>{const id=c.req.param('id');if(!safeId(id))return c.notFound();const row=await c.env.DB.prepare('SELECT * FROM knowledge_base WHERE id=?').bind(id).first();if(!row)return c.notFound();const {results}=await c.env.DB.prepare('SELECT retest_run_id,regression_id,created_at FROM retest_knowledge_links WHERE knowledge_id=? ORDER BY created_at DESC LIMIT 100').bind(id).all();const appendix=results.length?'\n## Liên kết Retest / Regression (trong phạm vi)\n'+results.map(x=>`- Retest: ${x.retest_run_id} · Regression: ${x.regression_id}`).join('\n')+'\n':'';return mdResponse(knowledgeMarkdown(row)+appendix,`AWT-KB-${id}.md`)});
 app.post('/api/runs/:id/knowledge',async c=>{
  const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);
  let input;try{const body=await c.req.text();if(body.length>24576)return c.json({error:'Body quá lớn.'},413);input=validateKnowledge(JSON.parse(body));}catch(e){return c.json({error:e.message||'Dữ liệu không hợp lệ.'},400);}
