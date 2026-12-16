@@ -2,10 +2,10 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {groupIssues} from '../../packages/core/issue-management.mjs';
 const states={proposed:'Đề xuất / cần kiểm tra',applied:'Đã áp dụng thủ công',verified_manual:'Đã kiểm tra thủ công'};
 const empty={cause:'',resolution:'',regression:'',state:'proposed'};
-export default function KnowledgeBase({run,api}){
+export default function KnowledgeBase({run,projectId,api}){
  const groups=useMemo(()=>groupIssues(run?.result?.results||[]),[run?.result]);
  const [rows,setRows]=useState([]),[key,setKey]=useState(''),[form,setForm]=useState(empty),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
- useEffect(()=>{let live=true;api('/api/knowledge').then(x=>{if(live){setRows(x);setReady(true)}}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[]);
+ useEffect(()=>{let live=true;api('/api/knowledge'+(projectId?'?projectId='+encodeURIComponent(projectId):'')).then(x=>{if(live){setRows(x);setReady(true)}}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[projectId]);
  useEffect(()=>{setKey('');setForm(empty);setMessage('')},[run?.id]);
  function select(value){setKey(value);setMessage('');const existing=rows.find(x=>x.run_id===run?.id&&x.group_key===value);setForm(existing?{cause:existing.cause,resolution:existing.resolution,regression:existing.regression,state:existing.state}:empty);}
  async function save(e){e.preventDefault();if(!key||!run?.id||busy||!ready)return;setBusy(true);setError('');setMessage('');try{const row=await api(`/api/runs/${run.id}/knowledge`,{method:'POST',body:JSON.stringify({key,...form})});setRows(old=>[row,...old.filter(x=>x.id!==row.id)].slice(0,100));setMessage('Đã lưu bài học. Có thể tải Markdown bên dưới.');}catch(e){setError(e.message)}finally{setBusy(false)}}
