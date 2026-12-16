@@ -1,3 +1,7 @@
+import {installAccess,installTeamRoutes,scopedProjects,scopedList} from './team.mjs';
+import {mayAccessProject} from '../packages/core/team-access.mjs';
+import {PROJECT_INSERT_SQL,RUN_LIST_SQL,RUN_INSERT_SQL,KNOWLEDGE_LIST_SQL} from '../packages/core/project-sql.mjs';
+import {validProjectId,projectInput,projectRunInput,PROJECT_LIMIT} from '../packages/core/projects.mjs';
 import {eligibleRetestGroups,lifecycleStats,regressionScript} from '../packages/core/retest-release.mjs';
 import {buildRetestPlan,runTargeted,lifecycleFor} from '../packages/core/targeted-retest.mjs';
 import {retestMarkdown} from '../packages/core/retest-report.mjs';
@@ -14,35 +18,61 @@ import {validateKnowledge,knowledgeMarkdown} from '../packages/core/knowledge.mj
 const app=new Hono();
 const now=()=>new Date().toISOString();
 const safeId=id=>/^[0-9a-f-]{36}$/.test(id||'');
-function eq(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
-app.use('*',async(c,next)=>{
-  c.header('Cache-Control','private, no-store');c.header('X-Content-Type-Options','nosniff');c.header('X-Frame-Options','DENY');c.header('Referrer-Policy','no-referrer');
-  if(!c.env.ADMIN_PASSWORD||c.env.ADMIN_PASSWORD.length<16)return c.text('Cấu hình ADMIN_PASSWORD tối thiểu 16 ký tự trước khi dùng.',503);
-  let auth='';try{const h=c.req.header('Authorization')||'';if(h.startsWith('Basic '))auth=atob(h.slice(6));}catch{}
-  if(!eq(auth,`${c.env.ADMIN_USER||'it'}:${c.env.ADMIN_PASSWORD}`)){c.header('WWW-Authenticate','Basic realm="Auto Web Testing", charset="UTF-8"');return c.text('Yêu cầu đăng nhập.',401);}
-  if(!['GET','HEAD'].includes(c.req.method)){
-    if(c.req.header('Origin')!==new URL(c.req.url).origin||!c.req.header('Content-Type')?.startsWith('application/json'))return c.json({error:'Origin hoặc Content-Type không hợp lệ.'},403);
-  }
-  await next();
+installAccess(app);
+installTeamRoutes(app);
+app.get('/api/health',c=>c.json({ok:true,version:'0.5.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:c.get('teamUser').role==='admin'?splitHosts(c.env.ALLOWED_HOSTS):[],maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+const projectById=(db,id)=>validProjectId(id)?db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first():null;
+const projectByScope=(db,name,target)=>db.prepare('SELECT * FROM projects WHERE legacy_name=? AND target_url=?').bind(name,target).first();
+const projectView=p=>({...p,config:JSON.parse(p.config_json),config_json:undefined});
+async function projectBody(c){const raw=await c.req.text();if(raw.length>8192)throw Error('Body quá lớn.');return JSON.parse(raw);}
+app.get('/api/projects',async c=>{
+ const results=await scopedProjects(c.env.DB,c.get('teamUser'));
+ return c.json(results.map(p=>({...projectView(p),latest_summary:p.latest_summary?JSON.parse(p.latest_summary):null})));
 });
-app.get('/api/health',c=>c.json({ok:true,version:'0.4.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:splitHosts(c.env.ALLOWED_HOSTS),maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.post('/api/projects',async c=>{
+ let p;try{p=projectInput(await projectBody(c),splitHosts(c.env.ALLOWED_HOSTS),c.env.MAX_PAGES);}catch(e){return c.json({error:e.message},400);}
+ const db=c.env.DB,t=now(),id=crypto.randomUUID().replaceAll('-','');
+ const out=await db.prepare(PROJECT_INSERT_SQL).bind(id,p.name,p.name,p.target_url,JSON.stringify(p.config),p.archived,t,t,PROJECT_LIMIT).run();
+ if(!out.meta.changes)return c.json({error:'Đã có phạm vi dự án này hoặc đạt giới hạn 200 dự án.'},409);
+ return c.json(projectView(await projectById(db,id)),201);
+});
+app.patch('/api/projects/:id',async c=>{
+ const db=c.env.DB,old=await projectById(db,c.req.param('id'));if(!old)return c.notFound();
+ let p;try{p=projectInput(await projectBody(c),splitHosts(c.env.ALLOWED_HOSTS),c.env.MAX_PAGES,old);}catch(e){return c.json({error:e.message},400);}
+ await db.prepare('UPDATE projects SET name=?,config_json=?,archived=?,updated_at=? WHERE id=?').bind(p.name,JSON.stringify(p.config),p.archived,now(),old.id).run();
+ return c.json(projectView(await projectById(db,old.id)));
+});
 app.get('/api/runs',async c=>{
-  const {results}=await c.env.DB.prepare('SELECT id,project,target_url,status,previous_id,created_at,updated_at,error,config_json,json_extract(result_json,\'$.version\') AS version,json_extract(result_json,\'$.summary\') AS summary FROM runs ORDER BY created_at DESC LIMIT 50').all();
-  return c.json(results.map(r=>{const config=JSON.parse(r.config_json);if(config.retestPlan)config.retestPlan=true;return {...r,summary:r.summary?JSON.parse(r.summary):null,config,config_json:undefined};}));
+ const db=c.env.DB,scope=c.req.query('projectId');
+ if(scope&&!await projectById(db,scope))return c.notFound();
+ const scoped=scopedList(RUN_LIST_SQL,scope,c.get('teamUser'));
+ const offset=Number(c.req.query('offset')??0);if(!Number.isSafeInteger(offset)||offset<0||offset>100000)return c.json({error:'Offset không hợp lệ.'},400);
+ const stmt=db.prepare(scoped.sql+' ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET ?');
+ const {results}=await stmt.bind(...scoped.args,offset).all();
+ return c.json(results.map(r=>{const config=JSON.parse(r.config_json);if(config.retestPlan)config.retestPlan=true;return {...r,summary:r.summary?JSON.parse(r.summary):null,config,config_json:undefined};}));
 });
-async function getRun(db,id){if(!safeId(id))return null;const r=await db.prepare('SELECT * FROM runs WHERE id=?').bind(id).first();return r?{...r,config:JSON.parse(r.config_json),result:r.result_json?JSON.parse(r.result_json):null,config_json:undefined,result_json:undefined,attempt_token:undefined}:null;}
+async function getRun(db,id){if(!safeId(id))return null;const r=await db.prepare('SELECT r.*,p.id AS project_id,p.name AS project_name,p.archived AS project_archived FROM runs r LEFT JOIN projects p ON p.legacy_name=r.project AND p.target_url=r.target_url WHERE r.id=?').bind(id).first();return r?{...r,config:JSON.parse(r.config_json),result:r.result_json?JSON.parse(r.result_json):null,config_json:undefined,result_json:undefined,attempt_token:undefined}:null;}
 app.get('/api/runs/:id',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));return r?c.json(r):c.json({error:'Không tìm thấy lần kiểm thử.'},404)});
 async function createRun(c,input,previous=null,plan=null){
-  let target,config;try{target=validateTarget(input.url,splitHosts(c.env.ALLOWED_HOSTS));config=scanConfig(input,c.env.MAX_PAGES);if(config.validation?.oldUrl)config.validation.oldUrl=validateTarget(config.validation.oldUrl,splitHosts(c.env.ALLOWED_HOSTS));}catch(e){return c.json({error:e.message},400);}
-  const project=String(input.project||new URL(target).hostname).trim().slice(0,120)||new URL(target).hostname;
+  const db=c.env.DB;let target,config,p;
+  try{
+    const hosts=splitHosts(c.env.ALLOWED_HOSTS);
+    if(input.projectId!==undefined){
+      p=await projectById(db,input.projectId);if(!p||!await mayAccessProject(db,c.get('teamUser'),p.id))return c.notFound();input=projectRunInput(input,p);
+    }else{
+      const raw=validateTarget(input.url,hosts),legacy=String(input.project||new URL(raw).hostname).trim().slice(0,120)||new URL(raw).hostname;
+      p=await projectByScope(db,legacy,raw);if(!p||!await mayAccessProject(db,c.get('teamUser'),p.id))return c.notFound();if(p.archived)throw Error('Chọn dự án đang hoạt động trước khi kiểm thử.');
+    }
+    if(!await mayAccessProject(db,c.get('teamUser'),p.id))return c.notFound();
+    target=validateTarget(p.target_url,hosts);config=scanConfig(input,c.env.MAX_PAGES);if(config.validation?.oldUrl){config.validation.oldUrl=validateTarget(config.validation.oldUrl,hosts);if(c.get('teamUser').role!=='admin'&&config.validation.oldUrl!==JSON.parse(p.config_json).validation?.oldUrl)throw Error('Website cũ phải được quản trị viên cấu hình cho dự án.');}
+  }catch(e){return c.json({error:e.message},400);}
   if(plan)config={...config,retestPlan:plan};
   const id=crypto.randomUUID(),t=now();
-  // Prevent unbounded submissions by trusted users; exact concurrency handled by queue.
-  const active=await c.env.DB.prepare("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running')").first();
-  if(active.n>=5)return c.json({error:'Đã có 5 tác vụ đang chờ hoặc chạy. Hãy xem lịch sử.'},429);
-  await c.env.DB.prepare('INSERT INTO runs(id,project,target_url,config_json,status,previous_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(id,project,target,JSON.stringify(config),'queued',previous,t,t).run();
+  // Atomic gate: archive and active queue limit are checked at insertion.
+  const added=await db.prepare(RUN_INSERT_SQL).bind(id,JSON.stringify(config),previous,t,t,p.id).run();
+  if(!added.meta.changes){const current=await projectById(db,p.id);return current&&!current.archived?c.json({error:'Đã có 5 tác vụ đang chờ hoặc chạy. Hãy xem lịch sử.'},429):c.json({error:'Dự án đã lưu trữ.'},409);}
   try{await c.env.SCAN_QUEUE.send({runId:id});}catch(e){await c.env.DB.prepare("UPDATE runs SET status='failed',error=?,updated_at=? WHERE id=?").bind('Không gửi được tác vụ vào Queue.',now(),id).run();return c.json({error:'Không gửi được tác vụ vào Queue.',id},503);}
-  return c.json({id,status:'queued'},202);
+  c.set('auditResource','/api/runs/'+id);return c.json({id,status:'queued'},202);
 }
 app.post('/api/runs',async c=>{let input;try{const body=await c.req.text();if(body.length>8192)return c.json({error:'Body quá lớn.'},413);input=JSON.parse(body);if(!input||typeof input!=='object'||Array.isArray(input))throw Error();}catch{return c.json({error:'JSON không hợp lệ.'},400)}return createRun(c,input)});
 app.post('/api/runs/:id/retest',async c=>{const old=await getRun(c.env.DB,c.req.param('id'));if(!old)return c.json({error:'Không tìm thấy.'},404);if(['queued','running'].includes(old.status))return c.json({error:'Lần kiểm thử chưa kết thúc.'},409);return createRun(c,{url:old.target_url,project:old.project,...old.config},old.id,old.config.retestPlan||null)});
@@ -135,7 +165,7 @@ async function knowledgeForRun(db,r){const {results}=await db.prepare("SELECT k.
 app.get('/api/runs/:id/knowledge-matches',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);const rows=await knowledgeForRun(c.env.DB,r);return c.json(Object.fromEntries(groupIssues(r.result.results).map(g=>[g.key,matchKnowledge(g,rows,r.project)]).filter(([,v])=>v.length)));});
 app.get('/api/runs/:id/developer.md',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);const {results}=await c.env.DB.prepare('SELECT group_key,state,note FROM issue_workflow WHERE run_id=?').bind(r.id).all();return mdResponse(r.result.retest?retestMarkdown(r):developerMarkdown(r,results,await knowledgeForRun(c.env.DB,r)),`awt-${r.id}-developer.md`)});
 app.get('/api/runs/:id/leader.html',async c=>{const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có báo cáo.'},404);if(r.result.retest)return c.json({error:'Retest riêng sử dụng báo cáo Markdown.'},400);return new Response(leaderHtml(r),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}})});
-app.get('/api/knowledge',async c=>{const {results}=await c.env.DB.prepare('SELECT k.*,(SELECT COUNT(*) FROM retest_knowledge_links l WHERE l.knowledge_id=k.id) AS retest_links FROM knowledge_base k ORDER BY k.updated_at DESC LIMIT 100').all();return c.json(results)});
+app.get('/api/knowledge',async c=>{const db=c.env.DB,scope=c.req.query('projectId');if(scope&&!await projectById(db,scope))return c.notFound();const scoped=scopedList(KNOWLEDGE_LIST_SQL,scope,c.get('teamUser'));const stmt=db.prepare(scoped.sql+' ORDER BY k.updated_at DESC LIMIT 100');const {results}=await (scoped.args.length?stmt.bind(...scoped.args):stmt).all();return c.json(results)});
 app.get('/api/knowledge/:id/report.md',async c=>{const id=c.req.param('id');if(!safeId(id))return c.notFound();const row=await c.env.DB.prepare('SELECT * FROM knowledge_base WHERE id=?').bind(id).first();if(!row)return c.notFound();const {results}=await c.env.DB.prepare('SELECT retest_run_id,regression_id,created_at FROM retest_knowledge_links WHERE knowledge_id=? ORDER BY created_at DESC LIMIT 100').bind(id).all();const appendix=results.length?'\n## Liên kết Retest / Regression (trong phạm vi)\n'+results.map(x=>`- Retest: ${x.retest_run_id} · Regression: ${x.regression_id}`).join('\n')+'\n':'';return mdResponse(knowledgeMarkdown(row)+appendix,`AWT-KB-${id}.md`)});
 app.post('/api/runs/:id/knowledge',async c=>{
  const r=await getRun(c.env.DB,c.req.param('id'));if(!r?.result)return c.json({error:'Chưa có kết quả.'},404);
