@@ -55,7 +55,8 @@ export function scanConfig(input,max=5) {
   const devices=input.devices??['desktop','mobile'];
   if(!Array.isArray(devices)||!devices.length||devices.some(x=>!['desktop','mobile','tablet'].includes(x))) throw new Error('Thiết bị không hợp lệ.');
   if(input.advanced!==undefined&&typeof input.advanced!=='boolean')throw new Error('advanced phải là boolean.');
+  if(input.visual!==undefined&&typeof input.visual!=='boolean')throw new Error('visual phải là boolean.');
   const validation=validationConfig(input.validation);
-  return {...(validation?{validation}:{}),...(input.advanced===true?{advanced:true}:{}),maxPages:pages,devices:[...new Set(devices)],maxDiscoveryUrls:validateDiscoveryLimit(input.maxDiscoveryUrls)};
+  return {...(input.visual===true?{visual:true}:{}),...(validation?{validation}:{}),...(input.advanced===true?{advanced:true}:{}),maxPages:pages,devices:[...new Set(devices)],maxDiscoveryUrls:validateDiscoveryLimit(input.maxDiscoveryUrls)};
 }
 export const VIEWPORTS={desktop:{width:1440,height:900},tablet:{width:768,height:1024},mobile:{width:390,height:844}};

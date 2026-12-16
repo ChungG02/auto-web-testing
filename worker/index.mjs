@@ -1,3 +1,4 @@
+import {installIntelligentRoutes} from './intelligent-review.mjs';
 import {installAccess,installTeamRoutes,scopedProjects,scopedList} from './team.mjs';
 import {mayAccessProject} from '../packages/core/team-access.mjs';
 import {PROJECT_INSERT_SQL,RUN_LIST_SQL,RUN_INSERT_SQL,KNOWLEDGE_LIST_SQL} from '../packages/core/project-sql.mjs';
@@ -20,7 +21,7 @@ const now=()=>new Date().toISOString();
 const safeId=id=>/^[0-9a-f-]{36}$/.test(id||'');
 installAccess(app);
 installTeamRoutes(app);
-app.get('/api/health',c=>c.json({ok:true,version:'0.5.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:c.get('teamUser').role==='admin'?splitHosts(c.env.ALLOWED_HOSTS):[],maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'1.0.0-rc.1',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:c.get('teamUser').role==='admin'?splitHosts(c.env.ALLOWED_HOSTS):[],maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 const projectById=(db,id)=>validProjectId(id)?db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first():null;
 const projectByScope=(db,name,target)=>db.prepare('SELECT * FROM projects WHERE legacy_name=? AND target_url=?').bind(name,target).first();
 const projectView=p=>({...p,config:JSON.parse(p.config_json),config_json:undefined});
@@ -176,9 +177,10 @@ app.post('/api/runs/:id/knowledge',async c=>{
 });
 app.get('/api/runs/:id/evidence/:file',async c=>{
   const r=await getRun(c.env.DB,c.req.param('id'));const file=c.req.param('file');if(!r?.result||!/^\d+-[a-z]+\.png$/.test(file))return c.notFound();
-  const key=r.result.results.flatMap(p=>[p.screenshot,...(p.checks||[]).map(c=>c.screenshot)]).find(k=>k?.endsWith('/'+file));if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
+  const key=r.result.results.flatMap(p=>[p.screenshot,p.visualScreenshot,...(p.checks||[]).map(c=>c.screenshot)]).find(k=>k?.endsWith('/'+file));if(!key||!key.startsWith(`runs/${r.id}/`))return c.notFound();
   const obj=await c.env.EVIDENCE.get(key);if(!obj)return c.notFound();return new Response(obj.body,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 });
+installIntelligentRoutes(app,getRun);
 app.all('/api/*',c=>c.json({error:'API không tồn tại.'},404));
 app.all('*',c=>c.env.ASSETS.fetch(c.req.raw));
 app.onError((err,c)=>{console.error('AWT request error',err.message);return c.json({error:'Lỗi hệ thống. Kiểm tra Worker logs.'},500)});

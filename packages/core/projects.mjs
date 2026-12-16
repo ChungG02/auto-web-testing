@@ -29,8 +29,8 @@ export function projectRunInput(input,project){
 }
 export function projectForm(project){
  const c=project?.config||DEFAULT_PROJECT_CONFIG,v=c.validation;
- return {projectId:project?.id||'',project:project?.name||'',url:project?.target_url||'',maxPages:c.maxPages??3,maxDiscoveryUrls:c.maxDiscoveryUrls??5000,devices:c.devices||['desktop','mobile'],advanced:c.advanced===true,validationEnabled:!!v,locales:(v?.locales||[]).join(','),contentProfile:v?.profile||'generic',contentTypes:(v?.expectedTypes||[]).join(','),oldUrl:v?.oldUrl||''};
+ return {projectId:project?.id||'',project:project?.name||'',url:project?.target_url||'',maxPages:c.maxPages??3,maxDiscoveryUrls:c.maxDiscoveryUrls??5000,devices:c.devices||['desktop','mobile'],advanced:c.advanced===true,visual:c.visual,validationEnabled:!!v,locales:(v?.locales||[]).join(','),contentProfile:v?.profile||'generic',contentTypes:(v?.expectedTypes||[]).join(','),oldUrl:v?.oldUrl||''};
 }
 export function formConfig(form){
- return {maxPages:Number(form.maxPages),maxDiscoveryUrls:Number(form.maxDiscoveryUrls),devices:form.devices,advanced:!!form.advanced,validation:form.validationEnabled?{profile:form.contentProfile,locales:form.locales.split(/[,\s]+/).filter(Boolean),expectedTypes:form.contentTypes.split(/[,\s]+/).filter(Boolean),oldUrl:form.oldUrl||undefined}:false};
+ return {maxPages:Number(form.maxPages),maxDiscoveryUrls:Number(form.maxDiscoveryUrls),devices:form.devices,advanced:!!form.advanced,...(typeof form.visual==='boolean'?{visual:form.visual}:{}),validation:form.validationEnabled?{profile:form.contentProfile,locales:form.locales.split(/[,\s]+/).filter(Boolean),expectedTypes:form.contentTypes.split(/[,\s]+/).filter(Boolean),oldUrl:form.oldUrl||undefined}:false};
 }

@@ -3,7 +3,7 @@ import {qualityMetrics} from '../../packages/core/issue-management.mjs';
 const percent=n=>n==null?'—':`${n.toLocaleString('vi-VN')}%`;
 const labels={BLOCKED:'Có lỗi xác định',REVIEW:'Cần đánh giá',PASS_IN_SCOPE:'Đạt trong phạm vi'};
 const dates=x=>new Date(x).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'});
-const cfg=x=>JSON.stringify([x?.maxPages,[...(x?.devices||[])].sort(),x?.maxDiscoveryUrls??500,x?.advanced===true,x?.validation??null]);
+const cfg=x=>JSON.stringify([x?.maxPages,[...(x?.devices||[])].sort(),x?.maxDiscoveryUrls??500,x?.advanced===true,x?.visual===true,x?.validation??null]);
 function rate(s){const c=s?.counts;if(!c)return null;const total=(c.PASS||0)+(c.FAIL||0)+(c.REVIEW||0)+(c.SKIP||0);return total?Math.round(c.PASS/total*10000)/100:null;}
 export default function QualityPanel({result:r,runs=[],selected,onChoose}){
  const q=qualityMetrics(r);const history=runs.filter(x=>!x.config?.retestPlan&&x.target_url===selected?.target_url&&x.project===selected?.project&&(!selected?.project_id||x.project_id===selected.project_id)&&x.summary&&x.version===r.version&&cfg(x.config)===cfg(selected?.config)&&x.status==='completed').slice(0,10).reverse();
