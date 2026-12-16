@@ -16,3 +16,27 @@ test('pixel diff uses channel tolerance and bounded dimensions',()=>{const a=new
 const lhr={lighthouseVersion:'12.8.0',requestedUrl:url,finalDisplayedUrl:url,fetchTime:'2026-12-16T07:00:00Z',configSettings:{formFactor:'desktop'},categories:Object.fromEntries(['performance','accessibility','best-practices','seo'].map(k=>[k,{score:.9}])),audits:{'largest-contentful-paint':{numericValue:2500}}};
 test('lighthouse parses original scores and nullable metrics and matches exact visit',()=>{const s=lighthouseSummary(lhr);assert.equal(s.scores.performance,.9);assert.equal(s.metrics['largest-contentful-paint'],2500);assert.equal(s.metrics['cumulative-layout-shift'],null);assert.deepEqual(validateLighthouse(s,make()),s);assert.throws(()=>validateLighthouse({...s,device:'mobile'},make()));assert.throws(()=>lighthouseSummary({...lhr,finalDisplayedUrl:'https://outside.example/'}));assert.throws(()=>lighthouseSummary({...lhr,runtimeError:{code:'ERROR'}}));});
 test('visual capture is opt-in and stored separately from issue screenshots',async()=>{const {runScan}=await import('../packages/core/engine.mjs');const {scanConfig}=await import('../packages/core/policy.mjs');let current;const saved=[];const page={on(){},goto:async u=>{current=u;return {status:()=>200}},url:()=>current,waitForTimeout:async()=>{},evaluate:async()=>({title:'Title',description:'Description',h1:1,lang:'vi',overflow:0,offenders:[],broken:[],pendingImages:0,missingAlt:[],dcl:10,links:[],viewport:{width:1440,height:900}}),screenshot:async()=>new Uint8Array([1])};const browser={newContext:async()=>({route:async()=>{},newPage:async()=>page,close:async()=>{}})};for(const visual of [false,true]){const result=await runScan({browser,target:url,config:scanConfig({maxPages:1,devices:['desktop'],visual}),fixtureHandler:()=>{},saveScreenshot:async(buf,m)=>{saved.push(m.index);return `${m.index}-${m.device}.png`;}});assert.equal(result.results[0].visualScreenshot,visual?'20000-desktop.png':undefined);}assert.equal(saved.filter(x=>x===20000).length,1);});
+
+// Gemini native REST: no credentials in URL, no fallback, same strict output validator.
+const geminiEnv={AI_PROVIDER:'gemini',AI_API_KEY:'AIza-fixture-not-a-real-key',AI_MODEL:'gemini-fixture'};
+const geminiResult=(raw=JSON.stringify({items:[item]}),finishReason='STOP')=>Response.json({modelVersion:'gemini-fixture-001',candidates:[{finishReason,content:{parts:[{thought:true,text:'internal thought'},{text:raw}]}}]});
+test('Gemini sends only Google API header, uses system instruction and JSON mode',async()=>{
+ const selection=[{index:0}];const result=await requestAI(geminiEnv,selection,async(url,opts)=>{
+  assert.equal(url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-fixture:generateContent');assert.equal(opts.headers['x-goog-api-key'],geminiEnv.AI_API_KEY);assert.equal(opts.headers.Authorization,undefined);assert.equal(opts.redirect,'error');assert.ok(opts.signal);
+  const body=JSON.parse(opts.body);assert.equal(body.generationConfig.responseMimeType,'application/json');assert.equal(body.generationConfig.maxOutputTokens,4000);assert.match(body.systemInstruction.parts[0].text,/không tin cậy/);assert.deepEqual(JSON.parse(body.contents[0].parts[0].text),{observations:selection});return geminiResult();
+ });assert.deepEqual(result,{provider:'gemini',model:'gemini-fixture-001',items:[item]});
+});
+test('Gemini rejects truncated, blocked, invalid and mismatched JSON responses',async()=>{
+ for(const response of [()=>geminiResult('{}','MAX_TOKENS'),()=>geminiResult('{}','SAFETY'),()=>Response.json({promptFeedback:{blockReason:'SAFETY'}}),()=>geminiResult('not json'),()=>geminiResult(JSON.stringify({items:[{...item,index:1}]}))])await assert.rejects(requestAI(geminiEnv,[{index:0}],async()=>response()));
+});
+test('Gemini HTTP errors are bounded and never retried or sent to another provider',async()=>{
+ for(const status of [400,401,403,404,429,500]){let calls=0;await assert.rejects(requestAI(geminiEnv,[{index:0}],async(url)=>{calls++;assert.match(url,/^https:\/\/generativelanguage.googleapis.com\//);return new Response('secret error details',{status});}),new RegExp(`HTTP ${status}\\.`));assert.equal(calls,1);}
+});
+test('invalid provider or mismatched key/model fails before any network call',async()=>{
+ const {aiStatus}=await import('../packages/core/ai-review.mjs');for(const env of [{...geminiEnv,AI_PROVIDER:'other'},{...geminiEnv,AI_PROVIDER:'openai'},{...geminiEnv,AI_PROVIDER:undefined},{...geminiEnv,AI_API_KEY:'sk-fixture'},{...geminiEnv,AI_MODEL:'https://evil.example'},{...geminiEnv,AI_API_KEY:''}]){assert.equal(aiStatus(env).aiConfigured,false);await assert.rejects(requestAI(env,[{index:0}],async()=>assert.fail('must not call provider')));}
+ const status=aiStatus(geminiEnv);assert.deepEqual(status,{aiConfigured:true,aiProvider:'gemini',aiModel:'gemini-fixture'});assert.ok(!JSON.stringify(status).includes(geminiEnv.AI_API_KEY));
+});
+test('Gemini oversized or aborted response is rejected without a fallback',async()=>{
+ await assert.rejects(requestAI(geminiEnv,[{index:0}],async()=>new Response('x'.repeat(129*1024))),/vượt giới hạn/);
+ await assert.rejects(requestAI(geminiEnv,[{index:0}],async()=>{throw new DOMException('timed out','TimeoutError')}),/timed out/);
+});

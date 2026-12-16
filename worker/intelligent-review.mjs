@@ -1,4 +1,4 @@
-import {AI_LIMITS,issueSelection,requestAI} from '../packages/core/ai-review.mjs';
+import {AI_LIMITS,issueSelection,requestAI,aiStatus} from '../packages/core/ai-review.mjs';
 import {releaseGate} from '../packages/core/release-gate.mjs';
 import {validateLighthouse} from '../packages/core/lighthouse-import.mjs';
 const now=()=>new Date().toISOString();
@@ -9,13 +9,13 @@ export function installIntelligentRoutes(app,getRun,{fetcher=globalThis.fetch}={
   const run=await getRun(c.env.DB,c.req.param('id'));if(!run?.result||run.result.retest)return c.notFound();
   const db=c.env.DB;const {results:batches}=await db.prepare('SELECT id,state,response_json,error,created_at,updated_at FROM ai_review_batches WHERE run_id=? ORDER BY created_at DESC LIMIT 5').bind(run.id).all();
   const {results:lh}=await db.prepare('SELECT summary_json,imported_at FROM lighthouse_imports WHERE run_id=? ORDER BY url,device LIMIT 30').bind(run.id).all();
-  return c.json({gate:releaseGate(run),aiConfigured:!!(c.env.AI_API_KEY&&c.env.AI_MODEL),batches:batches.map(b=>({id:b.id,state:b.state,response:b.response_json?JSON.parse(b.response_json):null,error:b.error,createdAt:b.created_at,updatedAt:b.updated_at})),lighthouse:lh.map(x=>({...JSON.parse(x.summary_json),importedAt:x.imported_at}))});
+  return c.json({gate:releaseGate(run),...aiStatus(c.env),batches:batches.map(b=>({id:b.id,state:b.state,response:b.response_json?JSON.parse(b.response_json):null,error:b.error,createdAt:b.created_at,updatedAt:b.updated_at})),lighthouse:lh.map(x=>({...JSON.parse(x.summary_json),importedAt:x.imported_at}))});
  });
  app.post('/api/runs/:id/ai-review',async c=>{
   const actor=c.get('teamUser');if(actor.role!=='admin')return c.json({error:'Chỉ Admin được gửi dữ liệu tới AI.'},403);
-  if(!c.env.AI_API_KEY||!c.env.AI_MODEL)return c.json({error:'Chưa cấu hình AI_API_KEY / AI_MODEL.'},409);
+  const config=aiStatus(c.env);if(!config.aiConfigured)return c.json({error:config.aiConfigError},409);
   const db=c.env.DB,run=await getRun(db,c.req.param('id'));if(!run?.result)return c.notFound();
-  let selection;try{const input=await readBody(c);if(input?.consent!==true)throw Error('Cần xác nhận gửi dữ liệu quan sát tới OpenAI.');selection=issueSelection(run,input.indices);}catch(e){return c.json({error:e.message},400);}
+  let selection;try{const input=await readBody(c);if(input?.consent!==true||input.provider!==config.aiProvider)throw Error('Cần xác nhận đúng nhà cung cấp AI hiện tại. Tải lại màn hình nếu cấu hình đã thay đổi.');selection=issueSelection(run,input.indices);}catch(e){return c.json({error:e.message},400);}
   const id=crypto.randomUUID(),time=now(),day=new Date(Date.now()-86400000).toISOString(),stale=new Date(Date.now()-120000).toISOString();
   // Bound costs globally and per run. Failed calls count too; no automatic retry.
   await db.prepare("UPDATE ai_review_batches SET state='failed',error='Phiên phân tích hết hạn.',updated_at=? WHERE state='pending' AND created_at<?").bind(time,stale).run();

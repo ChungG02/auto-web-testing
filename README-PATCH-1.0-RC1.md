@@ -9,7 +9,7 @@ Bản vá dựa trên main `3bb484c` (v0.5.0), giữ cấu hình Cloudflare, RBA
 
 ## AI Fix Center
 
-Chọn tối đa 5 nhóm lỗi, tải gói xử lý cho AI coding agent (không cần API) hoặc Admin xác nhận gửi dữ liệu tới OpenAI. Thêm `AI_API_KEY` và `AI_MODEL` vào .dev.vars nếu muốn gọi API. Model phải là ID API mà tài khoản có quyền gọi, hỗ trợ Chat Completions JSON mode; không tự dùng tên hiển thị trong ChatGPT. Chi phí tính theo API riêng. Không đưa key lên Git. Dữ liệu gửi gồm mẫu URL, selector, actual/expected và rule hint; URL được bỏ query/hash/credentials, không gửi ảnh, source hoặc KB note; selector/text vẫn có thể chứa thông tin nhạy cảm, chỉ gửi khi được phép. Không tự sửa source hoặc ghi PASS. Duyệt đề xuất, áp dụng trong repo website rồi retest. Tối đa 5 lần/lượt quét, 20 lần/24 giờ toàn Worker, tối đa 4000 output tokens/lần, 45s timeout, không retry tự động. Có lịch sử kết quả D1 và export JSON. `store:false` không đồng nghĩa với đảm bảo không có lưu giữ phía nhà cung cấp.
+Chọn tối đa 5 nhóm lỗi, tải gói xử lý cho AI coding agent (không cần API) hoặc Admin xác nhận gửi dữ liệu tới nhà cung cấp AI đang cấu hình. Thêm `AI_PROVIDER` (`gemini` hoặc `openai`), `AI_API_KEY` và `AI_MODEL` vào .dev.vars nếu muốn gọi API. Model phải là ID API mà tài khoản có quyền gọi, hỗ trợ JSON output. Gemini dùng REST generateContent, OpenAI dùng Chat Completions. Không tự dùng tên hiển thị trong ChatGPT. Chi phí tính theo API riêng. Không đưa key lên Git. Dữ liệu gửi gồm mẫu URL, selector, actual/expected và rule hint; URL được bỏ query/hash/credentials, không gửi ảnh, source hoặc KB note; selector/text vẫn có thể chứa thông tin nhạy cảm, chỉ gửi khi được phép. Không tự sửa source hoặc ghi PASS. Duyệt đề xuất, áp dụng trong repo website rồi retest. Tối đa 5 lần/lượt quét, 20 lần/24 giờ toàn Worker, tối đa 4000 output tokens/lần, 45s timeout, không retry tự động. Có lịch sử kết quả D1 và export JSON. `store:false` áp dụng cho OpenAI; chính sách xử lý/lưu giữ dữ liệu của từng nhà cung cấp vẫn áp dụng.
 
 ## Lighthouse thực
 
@@ -28,7 +28,7 @@ Sau đó `pnpm run quality:gate "reports/<thư-mục-thực-tế>/report.json"` 
 
 ## Production sau nghiệm thu
 
-Kiểm tra đăng nhập admin, quét Vinh Quang, import Lighthouse, AI (nếu có API), visual baseline + retest và chạy gate. Sau đó commit/push nhánh develop/v1.0. Backup D1, kiểm tra queue không còn job, chạy `pnpm run db:remote`, `pnpm run deploy`. AI secrets nếu muốn bật: `pnpm exec wrangler secret put AI_API_KEY` và `pnpm exec wrangler secret put AI_MODEL` (các lệnh này cập nhật deployment Worker; chỉ chạy khi sẵn sàng). Không cần AI secret để dùng các chức năng khác. Merge main và tag 1.0.0 chỉ khi đã nghiệm thu; đổi phiên bản RC khi phát hành.
+Kiểm tra đăng nhập admin, quét Vinh Quang, import Lighthouse, AI (nếu có API), visual baseline + retest và chạy gate. Sau đó commit/push nhánh develop/v1.0. Backup D1, kiểm tra queue không còn job, chạy `pnpm run db:remote`, `pnpm run deploy`. AI secrets nếu muốn bật: `pnpm exec wrangler secret put AI_PROVIDER`, `pnpm exec wrangler secret put AI_API_KEY` và `pnpm exec wrangler secret put AI_MODEL` (các lệnh này cập nhật deployment Worker; chỉ chạy khi sẵn sàng). Không cần AI secret để dùng các chức năng khác. Merge main và tag 1.0.0 chỉ khi đã nghiệm thu; đổi phiên bản RC khi phát hành.
 
 ## Kiểm chứng của bản vá
 
