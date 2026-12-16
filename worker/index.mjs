@@ -21,7 +21,7 @@ const now=()=>new Date().toISOString();
 const safeId=id=>/^[0-9a-f-]{36}$/.test(id||'');
 installAccess(app);
 installTeamRoutes(app);
-app.get('/api/health',c=>c.json({ok:true,version:'1.0.0-rc.1',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:c.get('teamUser').role==='admin'?splitHosts(c.env.ALLOWED_HOSTS):[],maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
+app.get('/api/health',c=>c.json({ok:true,version:'1.0.0',discoveryLimits:DISCOVERY_LIMITS,defaultDiscoveryLimit:DEFAULT_DISCOVERY_LIMIT,allowedHosts:c.get('teamUser').role==='admin'?splitHosts(c.env.ALLOWED_HOSTS):[],maxPages:Math.min(5,Math.max(1,Number(c.env.MAX_PAGES)||5))}));
 const projectById=(db,id)=>validProjectId(id)?db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first():null;
 const projectByScope=(db,name,target)=>db.prepare('SELECT * FROM projects WHERE legacy_name=? AND target_url=?').bind(name,target).first();
 const projectView=p=>({...p,config:JSON.parse(p.config_json),config_json:undefined});

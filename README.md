@@ -1,119 +1,85 @@
-# Auto Web Testing Platform — v0.1.0
+# Auto Web Testing Platform — v1.0.0
 
-Công cụ độc lập dùng chung cho Team IT. Vinh Quang Motors là website đầu tiên được cấu hình. Dashboard dùng Astro + React, Hono trên Cloudflare Workers, Browser Run + Playwright, D1, R2 và Queues. D1 dùng SQL trực tiếp để giữ phạm vi v0.1 nhỏ; CSS dashboard được viết riêng. Các lớp Drizzle và Tailwind sẽ cân nhắc đưa vào khi mở rộng.
+Công cụ độc lập của Team IT để kiểm thử website trước bàn giao. Stack: Astro + React, Hono, Cloudflare Workers, Browser Run + Playwright, D1, R2 và Queues. Source v1.0.0 đã chốt phạm vi phát triển; nghiệm thu thực tế trên môi trường Local/Production thực hiện riêng.
 
-## 1. Chuẩn bị (Windows / PowerShell)
+## Chức năng
 
-Yêu cầu Node.js >= 22.12, pnpm, tài khoản Cloudflare có quyền tạo Worker/D1/R2/Queues và Browser Run được bật. Không dùng tài nguyên của website Vinh Quang.
+- v0.1: nền tảng kiểm thử URL, Queue, bằng chứng ảnh, lịch sử và báo cáo.
+- v0.2: khám phá URL, lấy mẫu trang/thiết bị, Universal Testing, gom nhóm vấn đề.
+- v0.3: kiểm thử trình duyệt nâng cao, responsive, animation, i18n, SEO, kiểm tra nội dung và đối chiếu URL cũ; gợi ý sửa theo quy tắc.
+- v0.4: Targeted Retest, Regression, báo cáo Leader/Developer và Knowledge Base.
+- v0.5: quản lý nhiều dự án, đăng nhập bằng session, tài khoản Admin/Developer/Viewer, quyền dự án, phân công lỗi, Audit Log.
+- v1.0: AI Fix Center (Gemini/OpenAI), xuất gói lỗi cho AI coding agent, nhập Lighthouse JSON thực tế, Visual Regression và Quality Gate; workflow GitHub Actions chạy thủ công.
 
-Giải nén và mở thư mục `auto-web-testing-v0.1` trong VS Code:
+## Cập nhật Local (Windows / PowerShell)
+
+Yêu cầu Node.js >= 22.12, pnpm phù hợp lockfile, Chrome/Chromium nếu chạy kiểm thử trình duyệt Local. Dùng tài nguyên Cloudflare hiện có; không tạo lại Worker, D1, R2, Queue hoặc sửa database ID.
 
 ```powershell
-pnpm install
+pnpm install --frozen-lockfile
+pnpm run db:local
 pnpm test
-pnpm build
-pnpm exec wrangler login
-pnpm exec wrangler whoami
+pnpm run build
+pnpm run check:worker
+pnpm run dev
 ```
 
-Sau khi cài thành công, giữ lại `pnpm-lock.yaml` trong Git. Các dependency hiện được khai báo theo khoảng phiên bản; gói bàn giao không có lockfile vì môi trường đóng gói không truy cập được npm registry.
+Chỉ cần cài dependencies nếu chưa có hoặc cần đồng bộ lockfile. Mở URL Wrangler trả về (thường http://localhost:8787). Đăng nhập bằng tài khoản hiện có, hoặc tài khoản quản trị khởi tạo theo `ADMIN_USER` (mặc định `it`) và `ADMIN_PASSWORD` trong `.dev.vars`. Nếu mới cài Local, sao chép `.dev.vars.example` thành `.dev.vars` và đặt mật khẩu riêng dài ít nhất 16 ký tự. Không ghi đè `.dev.vars` đang dùng. Không commit mật khẩu hay API key.
 
-## 2. Tạo tài nguyên Cloudflare (chỉ một lần)
+## Quy trình kiểm thử website
+
+1. Admin cấu hình hostname đã được cấp phép trong `ALLOWED_HOSTS` của Worker và tạo dự án; cấu hình thiết bị, số trang, Discovery và các kiểm thử nâng cao phù hợp.
+2. Tạo lượt kiểm thử; bắt đầu nhỏ (1–3 trang) trước khi tăng số mẫu. Kiểm tra lịch sử, kết quả và các giới hạn phạm vi.
+3. Xem nhóm lỗi, URL, selector, thiết bị, expected/actual, screenshot, severity và đề xuất theo quy tắc. REVIEW không đồng nghĩa lỗi xác định.
+4. Vào **AI & Quality Gate** và chọn tối đa 5 nhóm lỗi trong lượt quét thông thường đã hoàn thành. Xuất gói xử lý cho coding agent hoặc dùng AI trực tiếp nếu đã cấu hình.
+5. Sửa code ở repository website đích. Chạy Targeted Retest/Regression để xác minh; không tự chuyển trạng thái PASS từ nhận định AI. Ghi lại bài học trong Knowledge Base.
+6. So sánh ảnh Visual Regression từ hai lượt có cùng URL, thiết bị, viewport và cấu hình phù hợp; nhập Lighthouse JSON nếu cần; kiểm tra Quality Gate và tải báo cáo Leader/Developer.
+
+## AI Fix Center
+
+AI là tùy chọn; chức năng xuất gói xử lý vẫn hoạt động khi chưa có API key. Cấu hình Local trong `.dev.vars` (giữ giá trị thật riêng):
+
+```dotenv
+AI_PROVIDER=gemini
+AI_API_KEY=YOUR_API_KEY
+AI_MODEL=YOUR_SUPPORTED_MODEL_ID
+```
+
+Hoặc dùng `AI_PROVIDER=openai` với key/model OpenAI tương ứng. Chọn model ID thực tế hỗ trợ JSON output. Gemini dùng REST `generateContent`, OpenAI dùng Chat Completions. Không fallback giữa hai nhà cung cấp. Admin phải xác nhận trước khi gửi dữ liệu quan sát; dữ liệu có thể chứa nội dung nhạy cảm trong selector/text, chỉ gửi nếu được phép. Không gửi ảnh hoặc source repository. Không tự sửa code hay deploy. Giới hạn: tối đa 5 nhóm/request, 5 request/lượt quét, 20 request/24 giờ toàn Worker, 4000 output tokens, timeout 45 giây, không retry tự động.
+
+## Lighthouse và Visual Regression
+
+Lighthouse chạy bên ngoài Worker, nhập JSON của đúng URL và thiết bị đã quét. Ví dụ với Chrome trên máy Local:
 
 ```powershell
-pnpm exec wrangler d1 create auto-web-testing-db
-pnpm exec wrangler r2 bucket create auto-web-testing-media
-pnpm exec wrangler queues create auto-web-testing-queue
-pnpm exec wrangler queues create auto-web-testing-dlq
+pnpm dlx lighthouse "https://vinhquang.chungg02.workers.dev/" --preset=desktop --output=json --output-path=./reports/lighthouse-vq-desktop.json
 ```
 
-Nếu tài nguyên đã tồn tại, không tạo mới hay xóa dữ liệu; kiểm tra bằng `pnpm exec wrangler d1 list`, `pnpm exec wrangler r2 bucket list`, `pnpm exec wrangler queues list`.
+Tạo thư mục `reports` trước khi chạy nếu chưa tồn tại. Bỏ `--preset=desktop` để chạy mobile. Có thể dùng Chrome DevTools > Lighthouse và xuất JSON. Điểm Lighthouse được lưu dưới dạng summary nhập vào, không phải số đo được Worker xác minh và không thay thế điểm nội bộ.
 
-Sao chép `database_id` trả về từ D1 vào `wrangler.jsonc`, thay đúng chuỗi `REPLACE_WITH_D1_ID`. Các tên resource còn lại đã khai báo. Không sử dụng D1 ID của Vinh Quang. Kiểm tra Browser Run đã bật trong Cloudflare Dashboard và kiểm tra hạn mức/chi phí tài khoản trước khi quét.
+Visual Regression: bật trong cấu hình quét, chạy baseline đã duyệt rồi chạy lại cùng cấu hình. Chọn cặp ảnh trong **AI & Quality Gate**. Ảnh viewport lưu trên R2, diff tính trên trình duyệt; giới hạn 2 triệu pixel/ảnh và 4 MiB/ảnh. Nội dung động có thể tạo chênh lệch không phải lỗi. Chưa có mask hay tự động duyệt baseline.
 
-## 3. Kiểm tra cục bộ (khuyến nghị trước deploy)
-
-```powershell
-pnpm exec playwright install chromium
-pnpm test:dom
-pnpm test:browser
-pnpm db:local
-Copy-Item .dev.vars.example .dev.vars
-```
-
-Sửa `ADMIN_PASSWORD` trong `.dev.vars` thành mật khẩu ASCII riêng, ngẫu nhiên, dài ít nhất 16 ký tự (không commit). Sau đó chạy:
-
-```powershell
-pnpm dev
-```
-
-Mở URL localhost mà Wrangler trả về (thường http://localhost:8787). Login bằng `it` và mật khẩu vừa đặt. Browser Run local phụ thuộc môi trường Wrangler/Chrome. Nếu binding local không khả dụng, ưu tiên test CLI Playwright ở mục 7 và kiểm tra Cloud Mode sau khi deploy. Không dùng secret production ở local.
-
-## 4. Deploy Worker
-
-```powershell
-pnpm db:remote
-pnpm build
-pnpm check:worker
-pnpm deploy
-pnpm exec wrangler secret put ADMIN_PASSWORD
-```
-
-Nhập mật khẩu ASCII ngẫu nhiên dài ít nhất 16 ký tự khi được hỏi. Không chia sẻ mật khẩu hoặc token. Worker sẽ trả 503 cho mọi request cho đến khi secret được cấu hình. URL chính xác do Wrangler trả về, dự kiến `https://auto-web-testing.<workers-subdomain>.workers.dev`. Sử dụng HTTPS, không mở public access. v0.1 có HTTP Basic Auth dùng chung; trước khi cấp cho cả team nên triển khai Cloudflare Access với tài khoản riêng, phân quyền, logging, rate limit và kiểm soát egress.
-
-## 5. Kiểm thử Vinh Quang qua Dashboard
-
-1. Đăng nhập Dashboard.
-2. Chọn **Kiểm thử mới**. URL mặc định `https://vinhquang.chungg02.workers.dev`.
-3. Lần đầu đặt **1 trang**, Desktop + Mobile. Chọn **Bắt đầu kiểm thử**.
-4. Xem trạng thái trong Tổng quan; API polling tự cập nhật. Queue chạy độc lập với tab trình duyệt.
-5. Vào **Danh sách lỗi**, mở từng vấn đề. Kiểm tra URL, viewport, expected/actual, selector, screenshot và đề xuất sửa.
-6. Sau khi sửa website đích, chọn **Kiểm thử lại**. Chỉ xác nhận đã sửa nếu chính phép kiểm tra cũ thực sự PASS; nếu URL không được crawl lần sau thì ghi nhận chưa xác nhận.
-7. Mở **Báo cáo**, tải Markdown hoặc in tổng quan thành PDF bằng trình duyệt.
-8. Tăng lên 3–5 trang nếu lần đầu chạy ổn và còn quota.
-
-Kiểm tra logs nếu tác vụ không hoàn thành:
-
-```powershell
-pnpm exec wrangler tail auto-web-testing
-```
-
-D1 giữ cấu hình/kết quả/lịch sử; R2 giữ PNG theo run ID và attempt ID. Retry của Queue không ghi đè ảnh của attempt khác. Cần bổ sung policy R2 lifecycle (ví dụ 30–90 ngày theo quy định công ty) vì retry có thể để lại ảnh của lần chạy lỗi. Dashboard chỉ lấy 50 lượt mới nhất.
-
-## 6. Bổ sung website công ty
-
-Chỉ thêm domain công khai mà Team IT được phép test vào `vars.ALLOWED_HOSTS` trong `wrangler.jsonc` (host chính xác, phân cách dấu phẩy, không `https://`), ví dụ `vinhquang.chungg02.workers.dev,drbulja.com`. Nếu domain dùng CDN/font tin cậy, thêm host đó vào `ASSET_HOSTS`. Sau đó `pnpm deploy`.
-
-Chỉ quét origin trùng URL đầu vào, giới hạn 5 trang và 3 viewport, loại query/action/admin paths, chặn request khác GET/HEAD ở lớp route, không đăng nhập/submit/click. Đây là biện pháp giảm rủi ro cho môi trường nội bộ, không phải sandbox SSRF hoàn chỉnh: Playwright routing có hạn chế đối với redirect, WebSocket, và DNS. Không dùng cho domain không tin cậy, URL tùy ý trên Internet, domain trỏ tài nguyên riêng, hoặc website chứa dữ liệu nhạy cảm. Không coi kết quả từ tài nguyên bị chặn là bằng chứng xác nhận lỗi; đọc các REVIEW và kiểm tra lại cấu hình. Tính năng egress enforcement, Access và per-user audit là tiêu chí trước khi mở rộng quyền truy cập.
-
-## 7. Chạy Playwright local độc lập (không tốn Browser Run)
+## Quality Gate và CLI
 
 ```powershell
 pnpm exec playwright install chromium
-pnpm test:web --url https://vinhquang.chungg02.workers.dev --max-pages 1 --devices desktop,mobile
+pnpm run test:web --url https://vinhquang.chungg02.workers.dev --max-pages 3 --devices "desktop,mobile" --advanced --visual
+pnpm run quality:gate "reports/<thu-muc-thuc-te>/report.json"
 ```
 
-Kết quả nằm trong `reports/` gồm JSON, Markdown, screenshot nếu ghi nhận vấn đề. CLI trả exit code 1 khi có FAIL hoặc lỗi môi trường; đây có thể là kết quả kiểm thử hợp lệ, không nhất thiết là lỗi script. Chỉ nhập domain được phép kiểm thử.
+Thay đường dẫn report theo kết quả CLI. Gate trả `BLOCKED` khi có FAIL; `REVIEW` khi còn vấn đề hoặc thiếu bằng chứng/phạm vi; `READY_IN_SCOPE` chỉ xác nhận mẫu đã kiểm thử. Exit code tương ứng 1, 2, 0. Gate không dùng điểm Lighthouse nhập tay hay AI để tự kết luận PASS. Workflow `.github/workflows/awt-quality-gate.yml` chạy thủ công, cần repository variables `AWT_TARGET_URL` và `AWT_CI_ALLOWED_HOSTS`; chỉ kiểm thử website được phép, không tự deploy.
 
-## 8. Phạm vi phiên bản
+## Production
 
-- Crawler: BFS theo internal link, không sitemap XML ở v0.1. Chỉ các URL trong phạm vi đã chọn được kiểm tra HTTP; không tuyên bố toàn bộ link hợp lệ.
-- Engine: title, description, H1, HTML lang, ảnh trong viewport, horizontal overflow, alt, pageerror, HTTP tài nguyên, HTTP page, DCL, request bị chặn, lỗi môi trường. 13 định nghĩa, không phải 13 kiểm tra bắt buộc trên mọi lượt.
-- Dashboard: điểm nội bộ, nhóm lỗi, severity, filter, bằng chứng, cách khắc phục theo quy tắc, lịch sử, retest toàn lượt, Markdown, in PDF tổng quan.
-- Chưa tích hợp audit Lighthouse, trace Playwright, AI, Visual Diff, chức năng nghiệp vụ, CMS, đổi ngôn ngữ, URL migration, animation, PDF báo cáo đầy đủ hay Quality Gate nghiệm thu. Không tự động sửa code website. Không lấy điểm nội bộ làm chứng nhận chất lượng.
-- Phân loại `PASS / FAIL / REVIEW`: REVIEW cần đánh giá, không tính là PASS. Điểm = PASS/(PASS+FAIL), hiển thị N/A nếu không có phép kiểm tra kết luận được. Lỗi HTTP 4xx/5xx của tài nguyên có thể cần xác định tác động thực tế; severity là mặc định theo rule.
-- Lưu tài liệu lỗi thực tế tại `docs/known-issues/` và bổ sung test theo `docs/test-cases/README.md`.
+Sao lưu D1, đảm bảo Queue hết tác vụ và không tạo lượt mới trong lúc nâng cấp. Giữ `wrangler.jsonc` và secrets hiện có. Kiểm tra 0008 đã áp dụng hay chưa; nếu chưa, áp dụng trước khi deploy.
 
-## 9. Kiểm chứng bản bàn giao
+```powershell
+pnpm run db:remote
+pnpm run deploy
+```
 
-- 11/11 unit test của core PASS bằng Node.js 22.16.
-- Chromium DOM smoke (Playwright đi kèm môi trường): PASS; 5 phép kiểm tra lỗi được xác nhận PASS sau khi sửa fixture (responsive, title, meta, H1, lang). Bằng chứng nằm trong `docs/verification/`.
-- Kiểm tra cú pháp JavaScript và JSX bằng Node/TypeScript: PASS. Migration kiểm tra bằng SQLite.
-- Full browser fixture navigation bị chặn bởi chính sách môi trường Chromium (`ERR_BLOCKED_BY_ADMINISTRATOR`); cần chạy `pnpm test:browser` tại máy người dùng.
-- Không cài được npm dependency do DNS registry (`EAI_AGAIN`), nên chưa xác nhận Astro build, Wrangler dry-run, Cloudflare deployment, Queue/D1/R2 end-to-end hoặc dữ liệu website Vinh Quang. Các bước 1–5 là acceptance checklist tiếp theo.
+Dùng `pnpm run deploy`, không dùng `pnpm deploy` (lệnh tích hợp của pnpm). Không cần cấu hình lại secrets nếu đã đúng. Nếu cần bật AI trên Production, đặt `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` qua Wrangler Secrets; `.dev.vars` chỉ dành cho Local. Có thể kiểm tra tên secrets bằng `pnpm exec wrangler secret list`. Theo dõi Worker bằng `pnpm exec wrangler tail auto-web-testing`.
 
-## Tài liệu chính thức
+## Nghiệm thu và tài liệu
 
-- https://developers.cloudflare.com/browser-run/playwright/
-- https://developers.cloudflare.com/queues/configuration/batching-retries/
-- https://developers.cloudflare.com/workers/static-assets/binding/
+Xem [hướng dẫn phát hành v1.0.0](README-RELEASE-1.0.0.md), [RC1](README-PATCH-1.0-RC1.md), [Gemini](README-PATCH-1.0-GEMINI.md) và các tài liệu `docs/architecture`, `docs/test-cases`, `docs/known-issues`. Các README-PATCH cũ là lịch sử phát triển, không phải hướng dẫn cập nhật phiên bản hiện tại.

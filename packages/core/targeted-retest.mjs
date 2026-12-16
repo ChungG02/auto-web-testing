@@ -87,5 +87,5 @@ export async function runTargeted({browser,target,config,assetHosts=[],saveScree
   }
   if(context)await context.close().catch(()=>{});results.push(p);await onProgress({visits:results.length});
  }
- const partial=results.some(p=>p.evidenceError),out={version:'1.0.0-rc.1',target,config,results,summary:summarize(results),partial,discovery:{method:'targeted-retest',discovered:0,scanned:new Set(results.map(x=>x.url)).size,capped:true},retest:{sourceRunId:plan.sourceRunId,rows,outcomes:retestOutcomes(plan,rows)},limitations:['Retest riêng: chỉ đối tượng được chọn; không đại diện chất lượng toàn website. Không xác nhận nếu thiếu đối tượng, ảnh hoặc điều kiện gốc. Không thực hiện nghiệp vụ hoặc gửi form.']};out.summary.quality=qualityMetrics(out);return out;
+ const partial=results.some(p=>p.evidenceError),out={version:'1.0.0',target,config,results,summary:summarize(results),partial,discovery:{method:'targeted-retest',discovered:0,scanned:new Set(results.map(x=>x.url)).size,capped:true},retest:{sourceRunId:plan.sourceRunId,rows,outcomes:retestOutcomes(plan,rows)},limitations:['Retest riêng: chỉ đối tượng được chọn; không đại diện chất lượng toàn website. Không xác nhận nếu thiếu đối tượng, ảnh hoặc điều kiện gốc. Không thực hiện nghiệp vụ hoặc gửi form.']};out.summary.quality=qualityMetrics(out);return out;
 }
