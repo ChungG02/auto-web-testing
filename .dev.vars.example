@@ -1,1 +1,6 @@
+# Copy to .dev.vars for Local only. Never commit actual credentials.
 ADMIN_PASSWORD=replace-with-a-long-random-password
+# Optional AI Fix Center (choose a provider and an actual supported model ID).
+# AI_PROVIDER=gemini
+# AI_API_KEY=replace-with-your-api-key
+# AI_MODEL=replace-with-your-model-id

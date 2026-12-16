@@ -1,0 +1,34 @@
+name: AWT Quality Gate (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AWT_TARGET_URL: ${{ vars.AWT_TARGET_URL }}
+      AWT_CI_ALLOWED_HOSTS: ${{ vars.AWT_CI_ALLOWED_HOSTS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Validate authorized target
+        run: node --input-type=module -e 'import {validateTarget,splitHosts} from "./packages/core/policy.mjs"; validateTarget(process.env.AWT_TARGET_URL,splitHosts(process.env.AWT_CI_ALLOWED_HOSTS));'
+      - name: Scan sample
+        run: pnpm run test:web --url "$AWT_TARGET_URL" --max-pages 3 --devices 'desktop,mobile' --advanced
+      - name: Gate (no deployment)
+        if: always()
+        run: |
+          report=$(find reports -name report.json -type f 2>/dev/null | sort | tail -1 || true)
+          test -n "$report" || { echo 'No scan report generated'; exit 2; }
+          pnpm run quality:gate "$report"

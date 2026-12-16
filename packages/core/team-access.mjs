@@ -30,8 +30,8 @@ const rules=[
  route('GET','/api/team/(users|audit)','admin'),route('POST','/api/team/users','admin'),route('PATCH','/api/team/users/'+ID,'admin'),
  route('GET','/api/projects/'+PID+'/members','admin'),route('PUT','/api/projects/'+PID+'/members','admin'),
  route('POST','/api/runs','createRun'),
- route('GET','/api/runs/'+ID+'(?:/(?:lifecycle|lifecycle-stats|knowledge-suggestions|regressions|workflow|report\\.md|leader\\.md|developer\\.md|leader\\.html|knowledge-matches|assignments|evidence/[0-9]+-[a-z]+\\.png))?','runRead'),
- route('POST','/api/runs/'+ID+'/(?:retest|targeted-retest|knowledge-suggestions|regressions|workflow|knowledge|assignments)','runWrite'),
+ route('GET','/api/runs/'+ID+'(?:/(?:intelligence|lifecycle|lifecycle-stats|knowledge-suggestions|regressions|workflow|report\\.md|leader\\.md|developer\\.md|leader\\.html|knowledge-matches|assignments|evidence/[0-9]+-[a-z]+\\.png))?','runRead'),
+ route('POST','/api/runs/'+ID+'/(?:ai-review|lighthouse|retest|targeted-retest|knowledge-suggestions|regressions|workflow|knowledge|assignments)','runWrite'),
  route('GET','/api/regressions/'+ID+'/script','regRead'),route('POST','/api/regressions/'+ID+'/run','regWrite'),
  route('GET','/api/knowledge/'+ID+'/report\\.md','kbRead')
 ];
