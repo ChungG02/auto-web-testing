@@ -55,7 +55,7 @@
   },
   "vars": {
     "ADMIN_USER": "it",
-    "ALLOWED_HOSTS": "vinhquang.chungg02.workers.dev",
+    "ALLOWED_HOSTS": "circula.hieuhero245.workers.dev",
     "ASSET_HOSTS": "cdn.jsdelivr.net,upload.wikimedia.org,maps.google.com",
     "MAX_PAGES": "5",
   },
